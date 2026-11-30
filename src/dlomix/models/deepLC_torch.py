@@ -116,6 +116,26 @@ class DeepLCRetentionTimePredictor(nn.Module):
 
     from_dataset = from_dataset_method(deeplc_arguments)
 
+    def get_config(self):
+        """Return the constructor arguments as a JSON-serialisable dict.
+
+        The keys are those of the TensorFlow model's ``get_config``.
+        """
+        return {
+            "seq_length": self.seq_length,
+            "use_global_features": self.use_global_features,
+            "alphabet": dict(self.alphabet),
+            "sequence_input_key": self.sequence_input_key,
+            "counts_input_key": self.counts_input_key,
+            "di_counts_input_key": self.di_counts_input_key,
+            "global_features_input_key": self.global_features_input_key,
+        }
+
+    @classmethod
+    def from_config(cls, config):
+        """Build the model from the output of :meth:`get_config`."""
+        return cls(**config)
+
     def forward(self, inputs: dict) -> torch.Tensor:
         """
         Parameters
