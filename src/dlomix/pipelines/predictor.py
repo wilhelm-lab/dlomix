@@ -6,6 +6,9 @@ Bundle a trained model with its preprocessor for one-call inference (HF-style).
 preprocessing, so users can ``predict`` directly on raw sequences and ``save``/``load``
 both as a single artifact. Backend (TensorFlow/PyTorch) is selected at import time via
 ``DLOMIX_BACKEND`` (see :mod:`dlomix.config`).
+
+A PyTorch model is stored without pickle, as ``model_config.json`` + ``model.safetensors``
+(see :mod:`dlomix.models.serialization_torch`); a TensorFlow model as ``model.keras``.
 """
 
 import json
@@ -22,7 +25,16 @@ _IS_TORCH = _BACKEND in PYTORCH_BACKEND
 
 PIPELINE_META_NAME = "dlomix_inference_pipeline.json"
 TF_MODEL_FILE = "model.keras"
-TORCH_MODEL_FILE = "model.pt"
+TORCH_MODEL_FILE = "model.safetensors"
+# the whole pickled module, as dlomix 0.4.0 and earlier saved it
+LEGACY_TORCH_MODEL_FILE = "model.pt"
+# version of the PyTorch bundle layout: 2 is safetensors + model_config.json
+TORCH_FORMAT_VERSION = 2
+
+_PICKLE_WARNING = (
+    "InferencePipeline.load(allow_pickle=True) loads a pickle, which can run code: "
+    "only for bundles you trust."
+)
 
 
 def _model_vocab_size(model):
@@ -121,7 +133,27 @@ class InferencePipeline:
         return np.concatenate(outputs, axis=0)
 
     def save(self, path: str, overwrite: bool = False) -> str:
-        """Save the preprocessor + model + pipeline metadata to a directory."""
+        """Save the preprocessor + model + pipeline metadata to a directory.
+
+        On PyTorch the model is stored as ``model_config.json`` + ``model.safetensors``,
+        which load without pickle; its class must be one of the six dlomix models or
+        registered with :func:`dlomix.models.register_torch_model`. Run one batch
+        through a new model before saving it, so that its lazy layers exist. On
+        TensorFlow the model is stored as ``model.keras``.
+
+        Parameters
+        ----------
+        path : str
+            The directory to write the bundle into.
+        overwrite : bool, optional
+            Write into a directory that is not empty. Defaults to False. On PyTorch a
+            ``model.pt`` left there by dlomix 0.4.0 or earlier is removed.
+
+        Returns
+        -------
+        str
+            ``path``.
+        """
         path_obj = Path(path)
         if path_obj.exists() and any(path_obj.iterdir()) and not overwrite:
             raise FileExistsError(
@@ -133,11 +165,11 @@ class InferencePipeline:
         self.preprocessor.save(str(path_obj))
 
         if _IS_TORCH:
-            import torch
+            from ..models.serialization_torch import save_torch_model
 
-            # full-object pickle; loading executes code. TODO: state_dict + safetensors
-            # (with stored init-config) for safer sharing of public Hub repos.
-            torch.save(self.model, str(path_obj / TORCH_MODEL_FILE))
+            save_torch_model(self.model, path_obj)
+            # a pickle from an older bundle must not stay next to the new files
+            (path_obj / LEGACY_TORCH_MODEL_FILE).unlink(missing_ok=True)
         else:
             # .keras format reloads registered models as their original class
             self.model.save(str(path_obj / TF_MODEL_FILE))
@@ -150,14 +182,37 @@ class InferencePipeline:
             "recipe": self.preprocessor.recipe,
             "vocab_size": self.preprocessor.vocab_size,
         }
+        if _IS_TORCH:
+            meta["format_version"] = TORCH_FORMAT_VERSION
+            meta["model_file"] = TORCH_MODEL_FILE
         (path_obj / PIPELINE_META_NAME).write_text(
             json.dumps(meta, indent=2), encoding="utf-8"
         )
         return str(path_obj)
 
     @classmethod
-    def load(cls, path: str) -> "InferencePipeline":
-        """Load a bundled model + preprocessor saved with :meth:`save`."""
+    def load(cls, path: str, allow_pickle: bool = False) -> "InferencePipeline":
+        """Load a bundled model + preprocessor saved with :meth:`save`.
+
+        A PyTorch bundle from dlomix 0.4.1 or later (``model.safetensors``) loads
+        without pickle, onto the CPU. A bundle from dlomix 0.4.0 or earlier holds a
+        pickled model (``model.pt``): unpickling it can run any code the file
+        contains, so it is refused unless ``allow_pickle=True``. Convert a bundle
+        from a trusted source once with
+        ``InferencePipeline.load(path, allow_pickle=True).save(new_path)``.
+
+        Parameters
+        ----------
+        path : str
+            The bundle directory.
+        allow_pickle : bool, optional
+            Load a PyTorch ``model.pt`` bundle, which runs code from the file. Only
+            for bundles you trust. Defaults to False. Ignored on TensorFlow.
+
+        Returns
+        -------
+        InferencePipeline
+        """
         path_obj = Path(path)
         meta = json.loads((path_obj / PIPELINE_META_NAME).read_text(encoding="utf-8"))
 
@@ -190,15 +245,40 @@ class InferencePipeline:
             )
 
         if _IS_TORCH:
-            import torch
-
-            model = torch.load(str(path_obj / TORCH_MODEL_FILE), weights_only=False)
+            model = cls._load_torch_model(path_obj, allow_pickle)
         else:
             import tensorflow as tf
 
             model = tf.keras.models.load_model(str(path_obj / TF_MODEL_FILE))
 
         return cls(model, preprocessor)
+
+    @staticmethod
+    def _load_torch_model(path_obj: Path, allow_pickle: bool):
+        if (path_obj / TORCH_MODEL_FILE).exists():
+            from ..models.serialization_torch import load_torch_model
+
+            return load_torch_model(path_obj)
+
+        legacy_file = path_obj / LEGACY_TORCH_MODEL_FILE
+        if not legacy_file.exists():
+            raise FileNotFoundError(
+                f"No PyTorch model in {path_obj}: expected {TORCH_MODEL_FILE}."
+            )
+        if not allow_pickle:
+            raise ValueError(
+                f"{legacy_file} is a pickled model, saved by dlomix 0.4.0 or earlier. "
+                "Loading it runs code from the file, so it is refused by default. "
+                "If the bundle comes from a source you trust, convert it once with\n"
+                f"    InferencePipeline.load({str(path_obj)!r}, allow_pickle=True)"
+                ".save(new_path)\n"
+                "and load new_path from then on."
+            )
+
+        import torch
+
+        warnings.warn(_PICKLE_WARNING, UserWarning, stacklevel=3)
+        return torch.load(str(legacy_file), weights_only=False)
 
     # ----------------------------------------------------------- HuggingFace Hub
 
@@ -233,18 +313,33 @@ class InferencePipeline:
 
     @classmethod
     def from_pretrained(
-        cls, repo_id: str, token: str = None, revision: str = None, **snapshot_kwargs
+        cls,
+        repo_id: str,
+        token: str = None,
+        revision: str = None,
+        allow_pickle: bool = False,
+        **snapshot_kwargs,
     ) -> "InferencePipeline":
-        """Load a pipeline previously pushed with :meth:`push_to_hub`."""
+        """Load a pipeline previously pushed with :meth:`push_to_hub`.
+
+        ``allow_pickle`` is passed to :meth:`load`: a PyTorch repo pushed with dlomix
+        0.4.0 or earlier holds a pickle, which is refused unless it is True. Only set
+        it for a repo you trust; better, ask its owner to push it again.
+        """
         from huggingface_hub import snapshot_download
 
         local_dir = snapshot_download(
             repo_id=repo_id, token=token, revision=revision, **snapshot_kwargs
         )
-        return cls.load(local_dir)
+        return cls.load(local_dir, allow_pickle=allow_pickle)
 
     def _write_model_card(self, directory: str, repo_id: str) -> None:
         backend = "pytorch" if _IS_TORCH else "tensorflow"
+        model_format = (
+            f"safetensors (`{TORCH_MODEL_FILE}` + `model_config.json`)"
+            if _IS_TORCH
+            else f"Keras (`{TF_MODEL_FILE}`)"
+        )
         prep = self.preprocessor
         predict_block = self._usage_predict_block(prep)
 
@@ -276,6 +371,7 @@ A [DLOmix](https://github.com/wilhelm-lab/dlomix) inference pipeline bundling a
 `{type(self.model).__name__}` model with its `PeptidePreprocessor`.
 
 - Backend: **{backend}**
+- Model format: {model_format}
 - Vocabulary size: {prep.vocab_size}
 - Preprocessor fingerprint: `{prep.fingerprint}`{features_note}
 
