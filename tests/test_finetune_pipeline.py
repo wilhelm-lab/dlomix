@@ -427,6 +427,14 @@ class TestToInferencePipeline:
             pipe.preprocessor.sequence_column == ready_pipeline.dataset.sequence_column
         )
 
+    def test_inference_pipeline_saves_and_loads(self, ready_pipeline, tmp_path):
+        bundle = str(tmp_path / "bundle")
+        ready_pipeline.to_inference_pipeline().save(bundle)
+
+        assert (tmp_path / "bundle" / "model.keras").exists()
+        loaded = InferencePipeline.load(bundle)
+        assert type(loaded.model) is type(ready_pipeline.model)
+
 
 # ---------------------------------------------------------------------------
 # What finetune() trains
