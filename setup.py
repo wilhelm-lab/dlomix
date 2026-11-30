@@ -51,6 +51,9 @@ pytorch_extra_install = [
     # torch does not declare numpy as a dependency; builds before 2.3 were compiled
     # against NumPy 1.x and fail at import under NumPy 2.
     "torch>=2.3",
+    # InferencePipeline stores PyTorch models as safetensors; 0.4.3 is the first
+    # release whose safetensors.torch.load_model takes `device` (and `strict`)
+    "safetensors>=0.4.3",
 ]
 
 setuptools.setup(
