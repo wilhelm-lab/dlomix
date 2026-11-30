@@ -520,6 +520,17 @@ without an ``embedding`` attribute, or without ``raw_seq_length``/``with_termini
 backend (TensorFlow/PyTorch) is selected at import time via ``DLOMIX_BACKEND``; a pipeline
 must be loaded under the same backend it was saved with.
 
+On PyTorch the model is saved without pickle, as ``model.safetensors`` (the weights) and
+``model_config.json`` (the model's class and ``get_config()``), so loading a bundle, also
+one from the HuggingFace Hub, cannot run code from it. Run one batch through a new model
+before saving it. A model class of your own must be registered first with
+``dlomix.models.register_torch_model``. A bundle saved by dlomix 0.4.0 or earlier holds a
+pickled ``model.pt`` and is refused; convert one from a trusted source once with:
+
+.. code-block:: python
+
+   InferencePipeline.load("old_bundle", allow_pickle=True).save("new_bundle")
+
 
 Advanced Features
 =================
