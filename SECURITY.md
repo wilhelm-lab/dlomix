@@ -8,8 +8,8 @@ on the repository's Security tab (GitHub private vulnerability reporting).
 
 Include what an attacker controls (a file, a Hub repo, an argument), the affected
 function and version, and a minimal reproduction if you have one. We will confirm the
-report, work on a fix in a private advisory, and credit you when it is published, unless
-you prefer otherwise.
+report and work on a fix before the issue is made public. Fixes are announced in the
+[CHANGELOG](CHANGELOG.md).
 
 ## Supported versions
 
@@ -36,7 +36,7 @@ repos you depend on.
   Keep Keras up to date (3.15.0 or later as of December 2026) if you load bundles from
   others.
 
-## Past advisories
+## Past security fixes
 
 - **Arbitrary code execution when loading a PyTorch inference pipeline** (CWE-502):
-  dlomix 0.2.8 to 0.4.0, PyTorch backend. Fixed in 0.4.1.
+  dlomix 0.2.8 to 0.4.0, PyTorch backend. Fixed in 0.4.1; see the CHANGELOG.
