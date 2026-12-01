@@ -399,3 +399,225 @@ def test_load_warning_names_the_changed_preprocessing_settings(
 
     with pytest.warns(UserWarning, match="changed settings: sequence_column"):
         InferencePipeline.load(str(save_dir))
+
+
+# ------------------------------------------- bundle formats (dlomix 0.4.1 and later)
+
+requires_torch_backend = pytest.mark.skipif(
+    DATASET_TYPE != "pt", reason="the PyTorch bundle needs DLOMIX_BACKEND=pytorch"
+)
+requires_tensorflow_backend = pytest.mark.skipif(
+    DATASET_TYPE != "tf", reason="the TensorFlow bundle needs the TensorFlow backend"
+)
+
+# the metadata keys dlomix 0.4.0 wrote, on both backends
+_META_KEYS_0_4_0 = {"backend", "model_class", "fingerprint", "recipe", "vocab_size"}
+_SEQS = ["ACDEFGHIK", "PEPTIDEK", "MKLVAAR"]
+
+
+def _read_meta(directory):
+    import json
+
+    return json.loads((Path(directory) / "dlomix_inference_pipeline.json").read_text())
+
+
+def _forbid_pickle(monkeypatch):
+    import pickle
+
+    import torch
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("loading a safetensors bundle must not unpickle")
+
+    for module, name in [
+        (pickle, "load"),
+        (pickle, "loads"),
+        (pickle, "Unpickler"),
+        (torch, "load"),
+    ]:
+        monkeypatch.setattr(module, name, refuse)
+
+
+def _write_legacy_torch_bundle(pipe, directory):
+    """A bundle as dlomix 0.4.0 saved it: the whole module pickled to model.pt."""
+    import json
+
+    import torch
+
+    pipe.save(str(directory))
+    (directory / "model.safetensors").unlink()
+    (directory / "model_config.json").unlink()
+    torch.save(pipe.model, str(directory / "model.pt"))
+    meta = {k: v for k, v in _read_meta(directory).items() if k in _META_KEYS_0_4_0}
+    (directory / "dlomix_inference_pipeline.json").write_text(json.dumps(meta))
+    return str(directory)
+
+
+@requires_torch_backend
+def test_torch_bundle_is_safetensors_and_json(rt_dataset, rt_model, tmp_path):
+    save_dir = tmp_path / "bundle"
+    InferencePipeline.from_model_and_dataset(rt_model, rt_dataset).save(str(save_dir))
+
+    files = {p.name for p in save_dir.iterdir()}
+    assert {"model.safetensors", "model_config.json"} <= files
+    assert "model.pt" not in files
+    meta = _read_meta(save_dir)
+    assert meta["format_version"] == 2
+    assert meta["model_file"] == "model.safetensors"
+    assert set(meta) == _META_KEYS_0_4_0 | {"format_version", "model_file"}
+
+
+@requires_torch_backend
+def test_torch_bundle_loads_without_pickle(rt_dataset, rt_model, tmp_path, monkeypatch):
+    pipe = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    before = pipe.predict(_SEQS)
+    save_dir = str(tmp_path / "bundle")
+    pipe.save(save_dir)
+
+    _forbid_pickle(monkeypatch)
+    loaded = InferencePipeline.load(save_dir)
+
+    np.testing.assert_array_equal(loaded.predict(_SEQS), before)
+
+
+@requires_torch_backend
+def test_legacy_torch_bundle_is_refused_by_default(rt_dataset, rt_model, tmp_path):
+    pipe = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    legacy_dir = _write_legacy_torch_bundle(pipe, tmp_path / "legacy")
+
+    with pytest.raises(ValueError, match="allow_pickle") as error:
+        InferencePipeline.load(legacy_dir)
+
+    message = str(error.value)
+    assert "0.4.0" in message and "runs code" in message
+    assert f"InferencePipeline.load({legacy_dir!r}, allow_pickle=True)" in message
+    assert ".save(new_path)" in message
+
+
+@requires_torch_backend
+def test_legacy_torch_bundle_converts_with_allow_pickle(
+    rt_dataset, rt_model, tmp_path, monkeypatch
+):
+    pipe = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    before = pipe.predict(_SEQS)
+    legacy_dir = _write_legacy_torch_bundle(pipe, tmp_path / "legacy")
+    new_dir = str(tmp_path / "converted")
+
+    # the two lines of the error message
+    with pytest.warns(UserWarning, match="loads a pickle, which can run code"):
+        InferencePipeline.load(legacy_dir, allow_pickle=True).save(new_dir)
+
+    assert "model.pt" not in {p.name for p in Path(new_dir).iterdir()}
+    assert _read_meta(new_dir)["format_version"] == 2
+    _forbid_pickle(monkeypatch)
+    np.testing.assert_array_equal(
+        InferencePipeline.load(new_dir).predict(_SEQS), before
+    )
+
+
+@requires_torch_backend
+def test_torch_save_over_a_legacy_bundle_removes_the_pickle(
+    rt_dataset, rt_model, tmp_path
+):
+    pipe = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    legacy_dir = _write_legacy_torch_bundle(pipe, tmp_path / "legacy")
+
+    pipe.save(legacy_dir, overwrite=True)
+
+    files = {p.name for p in Path(legacy_dir).iterdir()}
+    assert "model.pt" not in files and "model.safetensors" in files
+
+
+@requires_torch_backend
+def test_torch_bundle_without_a_model_file_raises(rt_dataset, rt_model, tmp_path):
+    save_dir = tmp_path / "bundle"
+    InferencePipeline.from_model_and_dataset(rt_model, rt_dataset).save(str(save_dir))
+    (save_dir / "model.safetensors").unlink()
+
+    with pytest.raises(FileNotFoundError, match="model.safetensors"):
+        InferencePipeline.load(str(save_dir), allow_pickle=True)
+
+
+@requires_torch_backend
+def test_from_pretrained_refuses_a_legacy_snapshot(
+    rt_dataset, rt_model, tmp_path, monkeypatch
+):
+    import huggingface_hub
+
+    pipe = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    legacy_dir = _write_legacy_torch_bundle(pipe, tmp_path / "snapshot")
+    monkeypatch.setattr(
+        huggingface_hub, "snapshot_download", lambda repo_id, **kwargs: legacy_dir
+    )
+
+    with pytest.raises(ValueError, match="allow_pickle"):
+        InferencePipeline.from_pretrained("user/rt-model")
+
+    with pytest.warns(UserWarning, match="loads a pickle"):
+        loaded = InferencePipeline.from_pretrained("user/rt-model", allow_pickle=True)
+    np.testing.assert_array_equal(loaded.predict(_SEQS), pipe.predict(_SEQS))
+
+
+@requires_torch_backend
+def test_from_pretrained_loads_a_safetensors_snapshot_without_pickle(
+    rt_dataset, rt_model, tmp_path, monkeypatch
+):
+    import huggingface_hub
+
+    pipe = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    save_dir = str(tmp_path / "snapshot")
+    pipe.save(save_dir)
+    monkeypatch.setattr(
+        huggingface_hub, "snapshot_download", lambda repo_id, **kwargs: save_dir
+    )
+
+    _forbid_pickle(monkeypatch)
+    loaded = InferencePipeline.from_pretrained("user/rt-model")
+
+    np.testing.assert_array_equal(loaded.predict(_SEQS), pipe.predict(_SEQS))
+
+
+@requires_torch_backend
+def test_push_to_hub_uploads_the_safetensors_layout(rt_dataset, rt_model, monkeypatch):
+    import huggingface_hub
+
+    captured = {}
+
+    class FakeApi:
+        def __init__(self, token=None):
+            pass
+
+        def upload_folder(self, repo_id, folder_path, commit_message=None, **kwargs):
+            captured["files"] = {p.name for p in Path(folder_path).iterdir()}
+            captured["card"] = (Path(folder_path) / "README.md").read_text()
+
+    monkeypatch.setattr(huggingface_hub, "create_repo", lambda repo_id, **kw: None)
+    monkeypatch.setattr(huggingface_hub, "HfApi", FakeApi)
+
+    InferencePipeline.from_model_and_dataset(rt_model, rt_dataset).push_to_hub("u/m")
+
+    assert {"model.safetensors", "model_config.json"} <= captured["files"]
+    assert "model.pt" not in captured["files"]
+    assert "Model format: safetensors" in captured["card"]
+
+
+def test_model_card_names_the_model_format(tmp_path):
+    card = _make_card(tmp_path)
+    expected = "safetensors" if DATASET_TYPE == "pt" else "Keras (`model.keras`)"
+    assert f"- Model format: {expected}" in card
+
+
+@requires_tensorflow_backend
+def test_tensorflow_bundle_is_unchanged(rt_dataset, rt_model, tmp_path):
+    save_dir = tmp_path / "bundle"
+    pipe = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    pipe.save(str(save_dir))
+
+    files = {p.name for p in save_dir.iterdir()}
+    assert "model.keras" in files
+    assert not files & {"model.safetensors", "model_config.json", "model.pt"}
+    assert set(_read_meta(save_dir)) == _META_KEYS_0_4_0
+
+    # the same signature on both backends: accepted, and ignored
+    loaded = InferencePipeline.load(str(save_dir), allow_pickle=True)
+    np.testing.assert_allclose(loaded.predict(_SEQS), pipe.predict(_SEQS), atol=1e-5)

@@ -520,6 +520,34 @@ without an ``embedding`` attribute, or without ``raw_seq_length``/``with_termini
 backend (TensorFlow/PyTorch) is selected at import time via ``DLOMIX_BACKEND``; a pipeline
 must be loaded under the same backend it was saved with.
 
+On PyTorch the model is saved without pickle, as ``model.safetensors`` (the weights) and
+``model_config.json`` (the model's class and ``get_config()``), so loading a bundle, also
+one from the HuggingFace Hub, cannot run code from it. Run one batch through a new model
+before saving it. A model class of your own must be registered first with
+``dlomix.models.register_torch_model``. A bundle saved by dlomix 0.4.0 or earlier holds a
+pickled ``model.pt`` and is refused; convert one from a trusted source once with:
+
+.. code-block:: python
+
+   InferencePipeline.load("old_bundle", allow_pickle=True).save("new_bundle")
+
+Loading pipelines from other people
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``load`` and ``from_pretrained`` read files written by whoever published the bundle. Load
+bundles only from sources you trust:
+
+* **Pin the revision** of a Hub repo you depend on, so that a later push cannot change what
+  you load: ``InferencePipeline.from_pretrained("org/repo", revision="<commit hash>")``.
+* **Read the model card and the repo's files first.** A dlomix card names the backend and the
+  model format. A PyTorch repo with ``model.pt`` instead of ``model.safetensors`` and
+  ``model_config.json`` was pushed with dlomix 0.4.0 or earlier and holds a pickle: ask its
+  owner to push it again rather than passing ``allow_pickle=True``.
+* **On TensorFlow, keep Keras up to date.** ``model.keras`` is loaded in Keras' safe mode, but
+  older Keras 3 releases have known ways around it.
+
+See ``SECURITY.md`` in the repository for how to report a vulnerability.
+
 
 Advanced Features
 =================

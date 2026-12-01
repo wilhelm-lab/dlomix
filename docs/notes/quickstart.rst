@@ -79,6 +79,10 @@ its vocabulary:
    )
    history = pipeline.finetune()
 
+The base model is loaded from the bundle's files: use bundles from sources you trust, and
+pin a Hub repo's ``revision`` (see *Loading pipelines from other people* in the dataset
+guide).
+
 Every step is public and can be done by hand instead: ``find_new_tokens`` and
 ``extend_alphabet`` (``dlomix.data``), ``adapt_pretrained_model`` (``dlomix.models``)
 and ``FineTunePipeline.from_dataset_and_model``. See the module documentation of

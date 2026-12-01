@@ -80,3 +80,9 @@ Submodules
    :members:
    :show-inheritance:
    :undoc-members:
+
+
+.. automodule:: dlomix.models.serialization_torch
+   :members:
+   :show-inheritance:
+   :undoc-members:

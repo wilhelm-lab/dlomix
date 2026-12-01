@@ -5,7 +5,42 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0] - 2026-11-12
+## [0.4.1] - 2026-11-30
+
+### Security
+- **PyTorch bundles are stored as safetensors plus a JSON config.**
+  `InferencePipeline.save` (and `push_to_hub`) on the PyTorch backend wrote the whole
+  model pickled to `model.pt`, and `load` / `from_pretrained` unpickled it, which runs
+  any code the file contains: loading a public dlomix PyTorch repo from the Hub ran
+  code from that repo. A bundle now holds `model.safetensors` (the weights, tensors
+  only) and `model_config.json` (the model's class name and `get_config()`). Loading
+  rebuilds only the six dlomix PyTorch models (or a class you register with
+  `dlomix.models.register_torch_model`), loads the weights strictly onto the CPU, and
+  unpickles nothing. The six PyTorch models gain `get_config` / `from_config`. The
+  pipeline metadata records `"format_version": 2`. TensorFlow bundles (`model.keras`,
+  loaded in Keras' safe mode) are unchanged.
+- **Loading a `model.pt` bundle requires `allow_pickle=True`.** `InferencePipeline.load`
+  and `from_pretrained` take `allow_pickle=False`; a bundle saved by dlomix 0.4.0 or
+  earlier raises `ValueError` unless it is set, and then loads with a warning. Set it
+  only for bundles you trust. Convert a trusted bundle once:
+
+  ```python
+  from dlomix.pipelines import InferencePipeline
+
+  InferencePipeline.load("old_bundle", allow_pickle=True).save("new_bundle")
+  ```
+- **Re-push PyTorch repos on the Hub**: load each one as above and call `push_to_hub`
+  again, which replaces `model.pt` with the new files. Until then, users of dlomix
+  0.4.1 cannot load them without `allow_pickle=True`.
+
+### Dependencies
+- `safetensors>=0.4.3` in the `torch` / `pytorch` extras.
+
+### Documentation
+- `SECURITY.md`: report vulnerabilities privately, through GitHub's private vulnerability
+  reporting. The docs say to load pipelines only from trusted sources and to pin a Hub
+  repo's `revision`, and explain how to recognise a pre-0.4.1 PyTorch repo.
+
 
 ### Behaviour changes
 - **Dropout is now applied during `fit`** (TensorFlow/Keras backend). The `call` of
