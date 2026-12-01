@@ -74,6 +74,9 @@ class ChargeStatePredictor(nn.Module):
         validate_alphabet_size(alphabet, type(self).__name__)
         self.embeddings_count = len(alphabet)
         self.seq_length = seq_length
+        self.alphabet = dict(alphabet)
+        self.embedding_output_dim = embedding_output_dim
+        self.num_classes = num_classes
 
         self.dropout_rate = dropout_rate
         self.latent_dropout_rate = latent_dropout_rate
@@ -132,6 +135,31 @@ class ChargeStatePredictor(nn.Module):
         init_like_keras(self)
 
     from_dataset = from_dataset_method(sequence_model_arguments)
+
+    def get_config(self):
+        """Return the constructor arguments as a JSON-serialisable dict.
+
+        The keys are those of the TensorFlow model's ``get_config``.
+        """
+        return {
+            "embedding_output_dim": self.embedding_output_dim,
+            "seq_length": self.seq_length,
+            "alphabet": dict(self.alphabet),
+            "dropout_rate": self.dropout_rate,
+            "latent_dropout_rate": self.latent_dropout_rate,
+            "recurrent_layers_sizes": list(self.recurrent_layers_sizes),
+            "regressor_layer_size": self.regressor_layer_size,
+            "num_classes": self.num_classes,
+            "model_flavour": self.model_flavour,
+        }
+
+    @classmethod
+    def from_config(cls, config):
+        """Build the model from the output of :meth:`get_config`."""
+        config = dict(config)
+        if "recurrent_layers_sizes" in config:
+            config["recurrent_layers_sizes"] = tuple(config["recurrent_layers_sizes"])
+        return cls(**config)
 
     def forward(self, inputs):
         """

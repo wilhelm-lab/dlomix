@@ -30,6 +30,10 @@ elif _BACKEND in PYTORCH_BACKEND:
     from .detectability_torch import DetectabilityModel
     from .ionmob_torch import Ionmob
     from .prosit_torch import PrositIntensityPredictor, PrositRetentionTimePredictor
+    from .serialization_torch import register_torch_model
+
+    # PyTorch only: lets InferencePipeline save and load a model class of your own
+    __all__.append("register_torch_model")
 
 __all__.extend(
     [

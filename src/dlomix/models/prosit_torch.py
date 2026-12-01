@@ -69,6 +69,7 @@ class PrositRetentionTimePredictor(nn.Module):
         self.recurrent_layers_sizes = recurrent_layers_sizes
         self.embedding_output_dim = embedding_output_dim
         self.seq_length = seq_length
+        self.alphabet = dict(alphabet)
 
         self.embedding = nn.Embedding(
             num_embeddings=self.embeddings_count,
@@ -106,6 +107,29 @@ class PrositRetentionTimePredictor(nn.Module):
         init_like_keras(self)
 
     from_dataset = from_dataset_method(sequence_model_arguments)
+
+    def get_config(self):
+        """Return the constructor arguments as a JSON-serialisable dict.
+
+        The keys are those of the TensorFlow model's ``get_config``.
+        """
+        return {
+            "embedding_output_dim": self.embedding_output_dim,
+            "seq_length": self.seq_length,
+            "alphabet": dict(self.alphabet),
+            "dropout_rate": self.dropout_rate,
+            "latent_dropout_rate": self.latent_dropout_rate,
+            "recurrent_layers_sizes": list(self.recurrent_layers_sizes),
+            "regressor_layer_size": self.regressor_layer_size,
+        }
+
+    @classmethod
+    def from_config(cls, config):
+        """Build the model from the output of :meth:`get_config`."""
+        config = dict(config)
+        if "recurrent_layers_sizes" in config:
+            config["recurrent_layers_sizes"] = tuple(config["recurrent_layers_sizes"])
+        return cls(**config)
 
     def forward(self, inputs, **kwargs):
         x = self.embedding(inputs)
@@ -280,6 +304,40 @@ class PrositIntensityPredictor(nn.Module):
         init_like_keras(self)
 
     from_dataset = from_dataset_method(prosit_intensity_arguments)
+
+    def get_config(self):
+        """Return the constructor arguments as a JSON-serialisable dict.
+
+        The keys are those of the TensorFlow model's ``get_config``; ``alphabet``,
+        ``input_keys`` and ``meta_data_keys`` are the values the model resolved and
+        uses. ``**kwargs`` is not stored: ``nn.Module`` accepts none.
+        """
+        return {
+            "embedding_output_dim": self.embedding_output_dim,
+            "seq_length": self.raw_seq_length,
+            "len_fragment_ion": self.len_fragment_ion,
+            "alphabet": dict(self.alphabet),
+            "dropout_rate": self.dropout_rate,
+            "latent_dropout_rate": self.latent_dropout_rate,
+            "recurrent_layers_sizes": list(self.recurrent_layers_sizes),
+            "regressor_layer_size": self.regressor_layer_size,
+            "use_prosit_ptm_features": self.use_prosit_ptm_features,
+            "input_keys": dict(self.input_keys),
+            "meta_data_keys": list(self.meta_data_keys),
+            "with_termini": self.with_termini,
+            "use_meta_data": self.use_meta_data,
+            "use_instrument_embedding": self.use_instrument_embedding,
+            "instrument_input_dim": self.instrument_input_dim,
+            "instrument_output_dim": self.instrument_output_dim,
+        }
+
+    @classmethod
+    def from_config(cls, config):
+        """Build the model from the output of :meth:`get_config`."""
+        config = dict(config)
+        if "recurrent_layers_sizes" in config:
+            config["recurrent_layers_sizes"] = tuple(config["recurrent_layers_sizes"])
+        return cls(**config)
 
     def _handle_alphabet_and_keys(self, alphabet, input_keys, meta_data_keys):
         # Handle alphabet

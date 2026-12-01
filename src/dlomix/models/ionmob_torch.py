@@ -63,8 +63,16 @@ class Ionmob(nn.Module):
             do: dropout rate
         """
         super(Ionmob, self).__init__()
+        self.num_tokens = num_tokens
+        self.initial_weights = np.asarray(initial_weights)
+        self.initial_bias = np.asarray(initial_bias)
         self.max_charge = max_charge
         self.max_peptide_length = max_peptide_length
+        self.emb_dim = emb_dim
+        self.gru_1 = gru_1
+        self.gru_2 = gru_2
+        self.rdo = rdo
+        self.do = do
         self.initial = SquareRootProjectionLayer(
             initial_weights, initial_bias, trainable=True
         )
@@ -97,6 +105,35 @@ class Ionmob(nn.Module):
         init_like_keras(self)
 
     from_dataset = from_dataset_method(ionmob_torch_arguments)
+
+    def get_config(self):
+        """Return the constructor arguments as a JSON-serialisable dict.
+
+        The keys are those of the TensorFlow model's ``get_config`` that this model
+        shares (it has no input-key arguments). ``initial_weights`` and
+        ``initial_bias`` are the initial values of the projection layer, as lists.
+        """
+        return {
+            "num_tokens": self.num_tokens,
+            "initial_weights": self.initial_weights.tolist(),
+            "initial_bias": self.initial_bias.tolist(),
+            "max_charge": self.max_charge,
+            "max_peptide_length": self.max_peptide_length,
+            "emb_dim": self.emb_dim,
+            "gru_1": self.gru_1,
+            "gru_2": self.gru_2,
+            "rdo": self.rdo,
+            "do": self.do,
+        }
+
+    @classmethod
+    def from_config(cls, config):
+        """Build the model from the output of :meth:`get_config`."""
+        config = dict(config)
+        for key in ("initial_weights", "initial_bias"):
+            if key in config:
+                config[key] = np.asarray(config[key])
+        return cls(**config)
 
     def forward(self, seq, mz, charge):
         """

@@ -47,6 +47,25 @@ class DetectabilityModel(nn.Module):
 
     from_dataset = from_dataset_method(detectability_torch_arguments)
 
+    def get_config(self):
+        """Return the constructor arguments as a JSON-serialisable dict.
+
+        ``num_units`` and ``num_classes`` are keys of the TensorFlow model's
+        ``get_config`` too. The TensorFlow model takes the padding as a one-hot
+        ``padding_char``; this model takes ``alphabet_size`` and ``padding_idx``.
+        """
+        return {
+            "num_units": int(self.num_units),
+            "alphabet_size": int(self.alphabet_size),
+            "num_classes": int(self.num_classes),
+            "padding_idx": int(self.padding_idx),
+        }
+
+    @classmethod
+    def from_config(cls, config):
+        """Build the model from the output of :meth:`get_config`."""
+        return cls(**config)
+
     def forward(self, x):
         # Create padding mask
         padding_mask = self.create_padding_mask(x)
