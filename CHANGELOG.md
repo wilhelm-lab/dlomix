@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Dependencies
 - `safetensors>=0.4.3` in the `torch` / `pytorch` extras.
 
+### Documentation
+- `SECURITY.md`: report vulnerabilities privately, through GitHub's private vulnerability
+  reporting. The docs say to load pipelines only from trusted sources and to pin a Hub
+  repo's `revision`, and explain how to recognise a pre-0.4.1 PyTorch repo.
+
 
 ### Behaviour changes
 - **Dropout is now applied during `fit`** (TensorFlow/Keras backend). The `call` of

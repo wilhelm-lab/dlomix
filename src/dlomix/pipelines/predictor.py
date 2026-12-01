@@ -322,9 +322,14 @@ class InferencePipeline:
     ) -> "InferencePipeline":
         """Load a pipeline previously pushed with :meth:`push_to_hub`.
 
+        The repo's files are written by whoever pushed it: load repos from sources you
+        trust, and pin ``revision`` to a commit hash for a repo you depend on.
+
         ``allow_pickle`` is passed to :meth:`load`: a PyTorch repo pushed with dlomix
         0.4.0 or earlier holds a pickle, which is refused unless it is True. Only set
-        it for a repo you trust; better, ask its owner to push it again.
+        it for a repo you trust; better, ask its owner to push it again. On TensorFlow,
+        ``model.keras`` is loaded in Keras' safe mode; keep Keras up to date, as older
+        Keras 3 releases have known ways around it.
         """
         from huggingface_hub import snapshot_download
 

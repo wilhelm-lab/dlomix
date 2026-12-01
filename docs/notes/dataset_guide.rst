@@ -531,6 +531,23 @@ pickled ``model.pt`` and is refused; convert one from a trusted source once with
 
    InferencePipeline.load("old_bundle", allow_pickle=True).save("new_bundle")
 
+Loading pipelines from other people
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``load`` and ``from_pretrained`` read files written by whoever published the bundle. Load
+bundles only from sources you trust:
+
+* **Pin the revision** of a Hub repo you depend on, so that a later push cannot change what
+  you load: ``InferencePipeline.from_pretrained("org/repo", revision="<commit hash>")``.
+* **Read the model card and the repo's files first.** A dlomix card names the backend and the
+  model format. A PyTorch repo with ``model.pt`` instead of ``model.safetensors`` and
+  ``model_config.json`` was pushed with dlomix 0.4.0 or earlier and holds a pickle: ask its
+  owner to push it again rather than passing ``allow_pickle=True``.
+* **On TensorFlow, keep Keras up to date.** ``model.keras`` is loaded in Keras' safe mode, but
+  older Keras 3 releases have known ways around it.
+
+See ``SECURITY.md`` in the repository for how to report a vulnerability.
+
 
 Advanced Features
 =================
