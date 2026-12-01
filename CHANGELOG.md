@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `timedelta` and `TimeDeltaMetric` returned the **largest** absolute error instead of
+  the smallest when `n * percentage < 1` (for example `percentage=0.05` on a batch of
+  fewer than 20 values): the percentile index was -1, which wraps to the last element.
+  It is now clamped to the first element. Results at the default `percentage=0.95` are
+  unchanged for every batch size. Thanks to @chenyangsu (#113).
+
 ## [0.4.1] - 2026-11-30
 
 ### Security
