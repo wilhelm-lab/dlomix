@@ -144,3 +144,15 @@ def test_timedelta_metric_config_round_trip():
 
     restored = TimeDeltaMetric.from_config(config)
     assert restored.get_config() == config
+
+
+def test_timedelta_clamps_index_when_n_times_percentage_below_one():
+    """When int(n * percentage) == 0, index clamps to 0 rather than wrapping to -1."""
+    y_true = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+    y_pred = [0.0] * 10
+
+    assert np.isclose(as_numpy(timedelta(y_true, y_pred, percentage=0.05)), 0.0)
+
+    metric = TimeDeltaMetric(percentage=0.05)
+    metric.update_state(y_true, y_pred)
+    assert np.isclose(as_numpy(metric.result()), 0.0)

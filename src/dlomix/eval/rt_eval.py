@@ -29,8 +29,9 @@ def _percentile_of_absolute_error(y_true, y_pred, percentage, normalize):
 
     n = ops.cast(ops.size(abs_error), "float32")
     percentile_index = ops.cast(n * percentage, "int32")
+    index = ops.maximum(percentile_index - 1, 0)
 
-    delta = ops.take(ops.sort(abs_error), percentile_index - 1)
+    delta = ops.take(ops.sort(abs_error), index)
 
     if normalize:
         norm_range = ops.max(y_true_flat) - ops.min(y_true_flat)
