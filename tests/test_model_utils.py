@@ -690,3 +690,37 @@ def test_best_fit_fallback_keeps_the_spectra_with_the_token_alone(
         info = fit_info["A[UNIMOD:1]"]
         assert (info["examples"], info["n_searched"]) == ("unmodified-fallback", 3)
         assert any(info["scores"] == pytest.approx(p, abs=1e-6) for p in possible)
+
+
+def test_best_fit_builds_its_datasets_in_one_process(best_fit_model_path, monkeypatch):
+    """The search's throwaway datasets are built in this process whatever the caller
+    asked for: Hugging Face's multiprocessing forks a process that has usually just
+    trained a model, and a forked TensorFlow runtime hangs or crashes."""
+    data = _spectra(["AM[UNIMOD:1]CDEF", "EM[UNIMOD:1]CDEF", "CM[UNIMOD:1]CAAF"])
+    built_with = []
+
+    class RecordingDataset(FragmentIonIntensityDataset):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            built_with.append(self._num_proc)
+
+    monkeypatch.setattr(
+        "dlomix.models.model_utils.FragmentIonIntensityDataset", RecordingDataset
+    )
+
+    _, _, fit_info = _best_fit(
+        best_fit_model_path,
+        data,
+        ["M[UNIMOD:1]"],
+        dataset_kwargs={**BEST_FIT_DATASET_KWARGS, "num_proc": 8},
+    )
+
+    assert built_with, "the search built no dataset"
+    assert all(num_proc is None for num_proc in built_with)
+
+    # and the caller's num_proc changes none of the scores
+    _, _, without = _best_fit(best_fit_model_path, data, ["M[UNIMOD:1]"])
+    assert fit_info["M[UNIMOD:1]"]["scores"] == pytest.approx(
+        without["M[UNIMOD:1]"]["scores"], abs=1e-6
+    )
+    assert fit_info["M[UNIMOD:1]"]["old_token"] == without["M[UNIMOD:1]"]["old_token"]

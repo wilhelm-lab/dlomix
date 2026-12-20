@@ -106,6 +106,9 @@ def load_and_adapt_pretrained_model(
             mean initialization for lack of examples.
         - dataset_kwargs: Dict
             Additional keyword arguments to pass when creating the FragmentIonIntensityDataset for evaluation.
+            ``num_proc`` is ignored: the search's throwaway datasets are always built
+            in this process, because forking a process that has already used
+            TensorFlow hangs or crashes.
 
 
     Returns
@@ -766,6 +769,12 @@ def _find_best_fit_tokens_for_new_tokens(
         for sequence in new_hf_data[sequence_column]
     ]
 
+    # The search builds one throwaway dataset per candidate, in a process that has
+    # usually just trained a model. Hugging Face's multiprocessing forks that process,
+    # and a forked TensorFlow runtime hangs or crashes, so these datasets are always
+    # built in this process, whatever the caller asked for the fine-tuning dataset.
+    search_dataset_kwargs = {**dataset_kwargs, "num_proc": None}
+
     def score(examples, alphabet):
         # throwaway dataset, built once per candidate: its warnings only repeat noise
         with warnings.catch_warnings():
@@ -776,7 +785,7 @@ def _find_best_fit_tokens_for_new_tokens(
                 sequence_column=sequence_column,
                 label_column=label_column,
                 alphabet=alphabet,
-                **dataset_kwargs,
+                **search_dataset_kwargs,
             )
         per_spectrum = [
             1 - np.asarray(eval_metric(labels, old_model.predict(inputs, verbose=0)))

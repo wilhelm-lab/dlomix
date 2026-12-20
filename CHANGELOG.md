@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to compare the other strategies against, not a recommended default.
 
 ### Fixed
+- **The best-fit search builds its datasets in one process.** `initialization_strategy="best-fit"`
+  builds a throwaway `FragmentIonIntensityDataset` per candidate token, in a process
+  that has usually just trained a model. With a `num_proc` other than `None` in
+  `best_fit_kwargs["dataset_kwargs"]`, Hugging Face forked that process and the forked
+  TensorFlow runtime hung or crashed, so a search after a `fit` in the same process
+  failed. These datasets are now always built in the calling process; `num_proc` is
+  ignored for them and documented as such. The scores and the picks are unchanged.
 - `timedelta` and `TimeDeltaMetric` returned the **largest** absolute error instead of
   the smallest when `n * percentage < 1` (for example `percentage=0.05` on a batch of
   fewer than 20 values): the percentile index was -1, which wraps to the last element.
