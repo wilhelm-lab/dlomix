@@ -142,8 +142,11 @@ class FineTunePipeline:
     initialization_strategy:
         Strategy for initialising the embeddings of tokens that are new after a
         vocabulary expansion: ``"random"`` (Glorot uniform), ``"mean"`` (the mean
-        of the pretrained embeddings) or ``"best-fit"`` (the embedding of the
-        pretrained token that predicts the new token's spectra best).
+        of the pretrained embeddings), ``"unmodified"`` (the embedding of the new
+        token's unmodified residue or terminus: a baseline that predicts what the
+        pretrained model predicts with each new token read as its unmodified
+        token) or ``"best-fit"`` (the embedding of the pretrained token that
+        predicts the new token's spectra best).
     best_fit_kwargs:
         Required when ``initialization_strategy="best-fit"``.  Forwarded
         verbatim to :func:`load_and_adapt_pretrained_model`.  Must contain at
@@ -376,7 +379,7 @@ class FineTunePipeline:
         label_column:
             Column with the observed intensities.
         initialization_strategy:
-            ``"random"``, ``"mean"`` or ``"best-fit"``, as in
+            ``"random"``, ``"mean"``, ``"unmodified"`` or ``"best-fit"``, as in
             :func:`~dlomix.models.load_and_adapt_pretrained_model`.
         best_fit_kwargs:
             Options of the best-fit search, e.g. ``n_examples_for_eval``. The

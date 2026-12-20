@@ -83,6 +83,13 @@ The base model is loaded from the bundle's files: use bundles from sources you t
 pin a Hub repo's ``revision`` (see *Loading pipelines from other people* in the dataset
 guide).
 
+``initialization_strategy`` decides what the embeddings of the new tokens start from:
+``"random"`` (Glorot uniform), ``"mean"`` (the mean of the pretrained residue
+embeddings), ``"unmodified"`` (the embedding of each new token's unmodified residue or
+terminus, so the untrained model predicts what the base model predicts with every new
+token read as its unmodified token) or ``"best-fit"`` (the pretrained token whose
+substitution predicts the new token's spectra best).
+
 Every step is public and can be done by hand instead: ``find_new_tokens`` and
 ``extend_alphabet`` (``dlomix.data``), ``adapt_pretrained_model`` (``dlomix.models``)
 and ``FineTunePipeline.from_dataset_and_model``. See the module documentation of

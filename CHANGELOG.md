@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-20
+
+### Added
+- **`initialization_strategy="unmodified"` for the vocabulary expansion.** A fourth way
+  to initialize the embeddings of new tokens, next to `"random"`, `"mean"` and
+  `"best-fit"`, in `expand_embedding_vocabulary`, `adapt_pretrained_model`,
+  `load_and_adapt_pretrained_model` and `FineTunePipeline`. Every new token starts from
+  the embedding of its unmodified residue or terminus (`R[UNIMOD:7]` → `R`,
+  `[UNIMOD:1]-` → `[]-`, `-[UNIMOD:2]` → `-[]`), so before any training the expanded
+  model predicts for a peptide with new tokens what the pretrained model predicts for
+  the same peptide with each new token read as its unmodified token. A new token whose
+  unmodified token the pretrained alphabet does not have keeps the mean row, with a
+  warning that names it. `random_seed` has no effect on this strategy. It is a baseline
+  to compare the other strategies against, not a recommended default.
+
 ### Fixed
 - `timedelta` and `TimeDeltaMetric` returned the **largest** absolute error instead of
   the smallest when `n * percentage < 1` (for example `percentage=0.05` on a batch of

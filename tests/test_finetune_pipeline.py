@@ -633,7 +633,7 @@ class TestFromPretrained:
             tf.keras.models.load_model(base_model_path), preprocessor
         )
 
-    @pytest.mark.parametrize("strategy", ["mean", "best-fit"])
+    @pytest.mark.parametrize("strategy", ["mean", "unmodified", "best-fit"])
     def test_equals_the_public_steps_done_by_hand(self, base, strategy):
         data = _raw_data([f"A{NEW_TOKEN}{rest}" for rest in "ACDEF"] * 4)
 
