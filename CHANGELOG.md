@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to compare the other strategies against, not a recommended default.
 
 ### Fixed
+- **`masked_spectral_distance` scored a diverged model as a perfect match on
+  TensorFlow.** The clip that keeps float32 rounding error inside `arccos`' domain
+  returns the upper bound for `NaN` on TensorFlow, and `arccos(1)` is 0: a model whose
+  predictions had become `NaN` reported the *best possible* loss, so `EarlyStopping`
+  could treat a diverged epoch as the best one, and `FineTunePipeline.finetune` could
+  keep it. The PyTorch backend reported `NaN` for the same input, so the two backends
+  disagreed. `NaN` is now kept rather than clipped, and both backends report `NaN`.
+  Finite inputs are unaffected, a perfect match is still exactly 0, and rounding error
+  is still clipped.
 - **The best-fit search builds its datasets in one process.** `initialization_strategy="best-fit"`
   builds a throwaway `FragmentIonIntensityDataset` per candidate token, in a process
   that has usually just trained a model. With a `num_proc` other than `None` in

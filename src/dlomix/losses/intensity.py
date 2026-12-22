@@ -81,7 +81,10 @@ def masked_spectral_distance(y_true, y_pred):
     product = ops.sum(pred_norm * true_norm, axis=-1)
     # Rounding error can push the dot product of two unit vectors just outside
     # [-1, 1], where arccos returns NaN. Clipping keeps a perfect match at 0.
-    product = ops.clip(product, -1.0, 1.0)
+    # NaN is kept, not clipped: TensorFlow's clip returns the upper bound for it,
+    # which would score a diverged model as a perfect match, while PyTorch's
+    # propagates it. A NaN prediction must stay a NaN loss on either backend.
+    product = ops.where(ops.isnan(product), product, ops.clip(product, -1.0, 1.0))
     arccos = ops.arccos(product)
     return 2 * arccos / np.pi
 
