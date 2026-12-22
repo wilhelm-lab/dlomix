@@ -31,7 +31,9 @@ def load_and_adapt_pretrained_model(
     new_alphabet: Dict[str, int],
     old_alphabet: Optional[Dict[str, int]] = None,
     embedding_layer_name: str = "embedding",
-    initialization_strategy: Literal["random", "mean", "best-fit"] = "random",
+    initialization_strategy: Literal[
+        "random", "mean", "unmodified", "best-fit"
+    ] = "random",
     random_seed: Optional[int] = None,
     custom_objects: Optional[Dict] = None,
     best_fit_kwargs: Optional[Dict] = None,
@@ -54,12 +56,20 @@ def load_and_adapt_pretrained_model(
         If None, attempts to extract from the loaded model. Defaults to None.
     embedding_layer_name : str, optional
         Name of the embedding layer to expand. Defaults to "embedding".
-    initialization_strategy : {'random', 'mean', 'best-fit'}, optional
+    initialization_strategy : {'random', 'mean', 'unmodified', 'best-fit'}, optional
         Strategy for initializing new token embeddings: Glorot-uniform random
         values, the mean of the pretrained residue embeddings (the padding and
-        unknown tokens are left out), or ('best-fit') the
+        unknown tokens are left out), ('unmodified') the embedding of the new
+        token's unmodified residue or terminus (``R[UNIMOD:7]`` -> ``R``,
+        ``[UNIMOD:1]-`` -> ``[]-``, ``-[UNIMOD:2]`` -> ``-[]``; the mean if that
+        token is not in the old alphabet), or ('best-fit') the
         embedding of the pretrained token whose substitution predicts the new
         token's spectra best (requires ``best_fit_kwargs``). Defaults to 'random'.
+        With 'unmodified', before any training the expanded model predicts for a
+        peptide with new tokens what the pretrained model predicts for the same
+        peptide with each new token replaced by its unmodified token (the inference
+        fallback); it is a baseline to compare against, not a recommended default,
+        and ``random_seed`` has no effect on it.
     random_seed : int, optional
         Random seed for reproducible initialization. Defaults to None.
     custom_objects : Dict, optional
@@ -96,6 +106,9 @@ def load_and_adapt_pretrained_model(
             mean initialization for lack of examples.
         - dataset_kwargs: Dict
             Additional keyword arguments to pass when creating the FragmentIonIntensityDataset for evaluation.
+            ``num_proc`` is ignored: the search's throwaway datasets are always built
+            in this process, because forking a process that has already used
+            TensorFlow hangs or crashes.
 
 
     Returns
@@ -145,7 +158,9 @@ def adapt_pretrained_model(
     new_alphabet: Dict[str, int],
     old_alphabet: Optional[Dict[str, int]] = None,
     embedding_layer_name: str = "embedding",
-    initialization_strategy: Literal["random", "mean", "best-fit"] = "random",
+    initialization_strategy: Literal[
+        "random", "mean", "unmodified", "best-fit"
+    ] = "random",
     random_seed: Optional[int] = None,
     best_fit_kwargs: Optional[Dict] = None,
 ) -> tf.keras.Model:
@@ -248,7 +263,7 @@ def expand_embedding_vocabulary(
     new_alphabet: Dict[str, int],
     old_alphabet: Optional[Dict[str, int]] = None,
     embedding_layer_name: str = "embedding",
-    initialization_strategy: Literal["random", "mean"] = "random",
+    initialization_strategy: Literal["random", "mean", "unmodified"] = "random",
     random_seed: Optional[int] = None,
 ) -> tf.keras.Model:
     """
@@ -270,10 +285,12 @@ def expand_embedding_vocabulary(
         If None, attempts to extract from model.alphabet. Defaults to None.
     embedding_layer_name : str, optional
         Name of the embedding layer to expand. Defaults to "embedding".
-    initialization_strategy : {'random', 'mean'}, optional
+    initialization_strategy : {'random', 'mean', 'unmodified'}, optional
         Strategy for initializing new token embeddings: Glorot-uniform random
-        values or the mean of the existing residue embeddings (the padding and
-        unknown tokens are left out). Defaults to 'random'.
+        values, the mean of the existing residue embeddings (the padding and
+        unknown tokens are left out), or the embedding of the new token's
+        unmodified residue or terminus, as described in
+        :func:`load_and_adapt_pretrained_model`. Defaults to 'random'.
         ('best-fit' is available through :func:`load_and_adapt_pretrained_model`.)
     random_seed : int, optional
         Random seed for reproducible initialization. Defaults to None.
@@ -475,8 +492,9 @@ def _create_expanded_embedding_weights(
     if random_seed is not None:
         np.random.seed(random_seed)
 
-    # Initialize new embeddings
-    if initialization_strategy == "mean":
+    # Initialize new embeddings ("unmodified" starts from the mean rows; the rows of
+    # the new tokens are copied below, once the known rows are in place)
+    if initialization_strategy in ("mean", "unmodified"):
         residue_rows = [
             idx
             for token, idx in old_alphabet.items()
@@ -484,7 +502,8 @@ def _create_expanded_embedding_weights(
         ]
         if not residue_rows:
             raise ValueError(
-                "initialization_strategy='mean' needs at least one token other than "
+                f"initialization_strategy='{initialization_strategy}' needs at least "
+                "one token other than "
                 f"{_NON_RESIDUE_TOKENS} in the old alphabet to average."
             )
         mean_embedding = np.mean(old_weights[residue_rows], axis=0)
@@ -517,6 +536,21 @@ def _create_expanded_embedding_weights(
         f"Transfer complete: {transferred_count} common embeddings transferred, "
         f"{new_token_count} new tokens initialized"
     )
+
+    if initialization_strategy == "unmodified":
+        for token, new_idx in new_alphabet.items():
+            if token in old_alphabet:
+                continue
+            residue = unmodified_token(token)
+            if residue in old_alphabet:
+                new_weights[new_idx] = old_weights[old_alphabet[residue]]
+            else:
+                logger.warning(
+                    "The unmodified token '%s' of new token '%s' is not in the old "
+                    "alphabet; the new token keeps the mean initialization.",
+                    residue,
+                    token,
+                )
 
     return new_weights
 
@@ -735,6 +769,12 @@ def _find_best_fit_tokens_for_new_tokens(
         for sequence in new_hf_data[sequence_column]
     ]
 
+    # The search builds one throwaway dataset per candidate, in a process that has
+    # usually just trained a model. Hugging Face's multiprocessing forks that process,
+    # and a forked TensorFlow runtime hangs or crashes, so these datasets are always
+    # built in this process, whatever the caller asked for the fine-tuning dataset.
+    search_dataset_kwargs = {**dataset_kwargs, "num_proc": None}
+
     def score(examples, alphabet):
         # throwaway dataset, built once per candidate: its warnings only repeat noise
         with warnings.catch_warnings():
@@ -745,7 +785,7 @@ def _find_best_fit_tokens_for_new_tokens(
                 sequence_column=sequence_column,
                 label_column=label_column,
                 alphabet=alphabet,
-                **dataset_kwargs,
+                **search_dataset_kwargs,
             )
         per_spectrum = [
             1 - np.asarray(eval_metric(labels, old_model.predict(inputs, verbose=0)))
