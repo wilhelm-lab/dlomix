@@ -614,6 +614,127 @@ class TestKeepStartingModel:
         assert not hasattr(history, "kept_model")
         assert _changed(before, new_token_pipeline.model.get_weights())
 
+    # The rule compares the starting model with the model training returns, which
+    # with EarlyStopping(min_delta > 0) or without restore_best_weights need not be
+    # the epoch with the lowest validation loss. To choose each epoch's weights, the
+    # optimizer does not move them (learning rate 0) and a callback puts a chosen set
+    # in place after every batch, so each epoch ends with the weights the test chose.
+
+    @pytest.fixture
+    def weights(self, new_token_pipeline):
+        """Starting weights and three others, by validation loss:
+        better < good < start < bad."""
+        from dlomix.losses import masked_spectral_distance
+
+        model = new_token_pipeline.model
+        val = new_token_pipeline.dataset.tensor_val_data
+        start = model.get_weights()
+
+        def val_loss(w):
+            model.set_weights(w)
+            return model.evaluate(val, verbose=0, return_dict=True)["loss"]
+
+        model.compile(
+            optimizer=tf.keras.optimizers.SGD(learning_rate=1e-2),
+            loss=masked_spectral_distance,
+        )
+        train = new_token_pipeline.dataset.tensor_train_data
+        model.fit(train, epochs=1, verbose=0)
+        good = model.get_weights()
+        model.fit(train, epochs=4, verbose=0)
+        better = model.get_weights()
+        rng = np.random.default_rng(0)
+        bad = [w + rng.normal(0.0, 1.0, w.shape).astype(w.dtype) for w in start]
+
+        sets = {"start": start, "good": good, "better": better, "bad": bad}
+        losses = {name: val_loss(w) for name, w in sets.items()}
+        model.set_weights(start)
+        assert losses["better"] < losses["good"] < losses["start"] < losses["bad"]
+        return sets
+
+    @staticmethod
+    def _finetune(pipeline, per_epoch, early_stopping=None):
+        class EndEpochWith(tf.keras.callbacks.Callback):
+            def on_epoch_begin(self, epoch, logs=None):
+                self.epoch = epoch
+
+            def on_train_batch_end(self, batch, logs=None):
+                self.model.set_weights(per_epoch[self.epoch])
+
+        pipeline.epochs = len(per_epoch)
+        callbacks = [EndEpochWith()] + ([early_stopping] if early_stopping else [])
+        return pipeline.finetune(
+            optimizer=tf.keras.optimizers.SGD(learning_rate=0.0), callbacks=callbacks
+        )
+
+    @staticmethod
+    def _restoring_the_first_epoch():
+        # no later epoch beats the first by min_delta: the first is restored
+        return tf.keras.callbacks.EarlyStopping(
+            monitor="val_loss",
+            min_delta=1e9,
+            patience=10,
+            restore_best_weights=True,
+        )
+
+    def test_restored_epoch_worse_than_the_start(self, new_token_pipeline, weights):
+        """Early stopping restores an epoch worse than the start although a later
+        epoch was better: the starting model is kept."""
+        model = new_token_pipeline.model
+        stopping = self._restoring_the_first_epoch()
+
+        history = self._finetune(
+            new_token_pipeline,
+            [weights["bad"], weights["better"], weights["better"]],
+            stopping,
+        )
+
+        assert stopping.best_epoch == 0
+        assert min(history.history["val_loss"]) < history.starting_val_loss
+        assert history.kept_model == "starting"
+        assert not _changed(weights["start"], model.get_weights())
+
+    def test_restored_epoch_better_than_the_start(self, new_token_pipeline, weights):
+        """Early stopping restores an epoch better than the start, though not the
+        lowest: the restored epoch is kept."""
+        model = new_token_pipeline.model
+        stopping = self._restoring_the_first_epoch()
+
+        history = self._finetune(
+            new_token_pipeline,
+            [weights["good"], weights["better"], weights["bad"]],
+            stopping,
+        )
+
+        val_loss = history.history["val_loss"]
+        assert stopping.best_epoch == 0 != int(np.argmin(val_loss))
+        assert history.kept_model == "trained"
+        assert not _changed(weights["good"], model.get_weights())
+
+    def test_last_epoch_worse_than_the_start(self, new_token_pipeline, weights):
+        """Without early stopping training returns the last epoch: when it is worse
+        than the start, the starting model is kept, although an earlier epoch was
+        better (before 0.4.2 the last epoch was kept)."""
+        model = new_token_pipeline.model
+
+        history = self._finetune(
+            new_token_pipeline, [weights["better"], weights["bad"]]
+        )
+
+        assert min(history.history["val_loss"]) < history.starting_val_loss
+        assert history.kept_model == "starting"
+        assert not _changed(weights["start"], model.get_weights())
+
+    def test_nan_loss_keeps_the_start(self, new_token_pipeline, weights):
+        model = new_token_pipeline.model
+        nan = [np.full_like(w, np.nan) for w in weights["start"]]
+
+        history = self._finetune(new_token_pipeline, [nan])
+
+        assert np.isnan(history.history["val_loss"][-1])
+        assert history.kept_model == "starting"
+        assert not _changed(weights["start"], model.get_weights())
+
 
 class TestFromPretrained:
     """A pipeline from a pretrained bundle and raw data, and the same by hand."""

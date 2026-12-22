@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.2] - 2026-12-20
+## [0.4.2] - Unreleased
 
 ### Added
 - **`initialization_strategy="unmodified"` for the vocabulary expansion.** A fourth way
@@ -23,6 +23,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to compare the other strategies against, not a recommended default.
 
 ### Fixed
+- **`masked_spectral_distance` scored a diverged model as a perfect match on
+  TensorFlow.** The clip that keeps float32 rounding error inside `arccos`' domain
+  returns the upper bound for `NaN` on TensorFlow, and `arccos(1)` is 0: a model whose
+  predictions had become `NaN` reported the *best possible* loss, so `EarlyStopping`
+  could treat a diverged epoch as the best one, and `FineTunePipeline.finetune` could
+  keep it. The PyTorch backend reported `NaN` for the same input, so the two backends
+  disagreed. `NaN` is now kept rather than clipped, and both backends report `NaN`.
+  Finite inputs are unaffected, a perfect match is still exactly 0, and rounding error
+  is still clipped.
+- **`FineTunePipeline.finetune` compared the wrong model with the starting one.**
+  With `keep_starting_model=True` the starting validation loss was compared with the
+  *lowest* loss in the history, but training does not necessarily return that epoch:
+  without `restore_best_weights` it returns the last epoch, and
+  `EarlyStopping(min_delta > 0)` restores the last epoch that beat the best by
+  `min_delta`, which can be a different epoch. The model training returns is now
+  evaluated once more on the validation data, and the starting weights are restored
+  when that model is not better than the one fine-tuning started from. **Behaviour
+  change:** a run without `restore_best_weights` whose last epoch is worse than the
+  start, but whose best epoch was better, now returns the starting model and reports
+  `kept_model == "starting"`; it previously returned the last epoch. The PyTorch path
+  will use the same rule.
 - **The best-fit search builds its datasets in one process.** `initialization_strategy="best-fit"`
   builds a throwaway `FragmentIonIntensityDataset` per candidate token, in a process
   that has usually just trained a model. With a `num_proc` other than `None` in

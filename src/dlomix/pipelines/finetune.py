@@ -626,11 +626,15 @@ class FineTunePipeline:
 
             The model's ``trainable`` flags are the same after training as before.
         keep_starting_model:
-            If True (default), the validation loss of the model before training is
-            recorded, and when no epoch has a lower one, the starting weights are
-            restored: with little data, every epoch can be worse than the model
+            If True (default), the starting weights are restored when the model that
+            training returns is not better on the validation data than the model it
+            started from: with little data, every epoch can be worse than the model
             fine-tuning started from, and ``EarlyStopping(restore_best_weights=True)``
-            only returns the best trained epoch.
+            only returns the best trained epoch. The model training returns is the
+            last epoch, or with ``restore_best_weights`` the epoch early stopping
+            restored, which with ``min_delta > 0`` need not be the epoch with the
+            lowest validation loss; it is evaluated once more on the validation
+            data after training.
 
         Returns
         -------
@@ -682,16 +686,27 @@ class FineTunePipeline:
                 callbacks=callbacks or [],
             )
 
+            if keep_starting_model:
+                # the model as training returned it: the last epoch, or the one a
+                # callback restored, which need not be the lowest in the history
+                returned_val_loss = self.model.evaluate(
+                    self.dataset.tensor_val_data, verbose=0, return_dict=True
+                )["loss"]
+
         if keep_starting_model:
             history.starting_val_loss = starting_val_loss
-            history.kept_model = "trained"
-            # also when the loss became NaN: no epoch beat the starting model
-            if not min(history.history["val_loss"]) < starting_val_loss:
+            # Asked as "did it improve", never as ">=": a NaN loss compares False
+            # against everything, so a diverged model must fail this test, and it
+            # would pass the negated one.
+            trained_model_is_better = returned_val_loss < starting_val_loss
+            history.kept_model = "trained" if trained_model_is_better else "starting"
+
+            if not trained_model_is_better:
                 self.model.set_weights(starting_weights)
-                history.kept_model = "starting"
                 logger.warning(
-                    "No epoch had a lower validation loss than the starting model "
-                    "(%.6f): its weights were restored.",
+                    "The trained model's validation loss (%.6f) is not lower than the "
+                    "starting model's (%.6f): the starting weights were restored.",
+                    returned_val_loss,
                     starting_val_loss,
                 )
 

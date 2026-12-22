@@ -112,6 +112,45 @@ def test_spectral_distance_perfect_match_is_finite_and_near_zero():
     np.testing.assert_allclose(result, 0.0, atol=1e-3)
 
 
+def test_spectral_distance_of_nan_predictions_is_nan():
+    """A diverged model must not score a perfect match.
+
+    The clip before arccos keeps rounding error in range, but TensorFlow's clip
+    returns the upper bound for NaN, and arccos(1) is 0: a model whose predictions
+    had become NaN used to report the best possible loss on TensorFlow, while
+    PyTorch reported NaN. Both backends now report NaN.
+    """
+    y_true = [[0.1, 0.2, -1.0, 0.3], [0.4, 0.5, 0.6, -1.0]]
+    y_pred = np.full((2, 4), np.nan, dtype="float32")
+
+    result = as_numpy(masked_spectral_distance(y_true, y_pred))
+
+    logger.info("Spectral Angle for NaN predictions: %s", result)
+    assert np.isnan(result).all()
+
+
+def test_spectral_distance_of_one_nan_prediction_is_nan_for_that_sample_only():
+    """NaN stays inside the sample it belongs to."""
+    y_true = [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
+    y_pred = [[0.1, 0.2, 0.3], [np.nan, 0.2, 0.3]]
+
+    result = as_numpy(masked_spectral_distance(y_true, y_pred))
+
+    assert np.isfinite(result[0]) and np.isnan(result[1])
+
+
+def test_spectral_distance_still_clips_rounding_error():
+    """The clip's own purpose is unchanged: a dot product just outside [-1, 1]
+    from float32 rounding must not turn into NaN."""
+    y = np.random.default_rng(7).random((16, 20)).astype("float32")
+
+    same = as_numpy(masked_spectral_distance(y, y))
+    opposite = as_numpy(masked_spectral_distance(y, -y))
+
+    assert np.isfinite(same).all() and np.isfinite(opposite).all()
+    np.testing.assert_allclose(same, 0.0, atol=1e-3)
+
+
 # ------------------ intensity - masked pearson correlation distance ------------------
 
 
