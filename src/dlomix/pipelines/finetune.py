@@ -695,11 +695,14 @@ class FineTunePipeline:
 
         if keep_starting_model:
             history.starting_val_loss = starting_val_loss
-            history.kept_model = "trained"
-            # also when the loss became NaN: the trained model is not better
-            if not returned_val_loss < starting_val_loss:
+            # Asked as "did it improve", never as ">=": a NaN loss compares False
+            # against everything, so a diverged model must fail this test, and it
+            # would pass the negated one.
+            trained_model_is_better = returned_val_loss < starting_val_loss
+            history.kept_model = "trained" if trained_model_is_better else "starting"
+
+            if not trained_model_is_better:
                 self.model.set_weights(starting_weights)
-                history.kept_model = "starting"
                 logger.warning(
                     "The trained model's validation loss (%.6f) is not lower than the "
                     "starting model's (%.6f): the starting weights were restored.",
