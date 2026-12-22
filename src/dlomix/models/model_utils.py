@@ -14,6 +14,7 @@ import keras
 import numpy as np
 import tensorflow as tf
 
+from dlomix._hub import validated_subfolder
 from dlomix.data import FragmentIonIntensityDataset, sequence_tokens
 from dlomix.data.processing.processors import unmodified_token
 
@@ -844,7 +845,7 @@ def _find_best_fit_tokens_for_new_tokens(
 
 
 def download_remote_model_weights(
-    model_name: str, revision: Optional[str] = None
+    model_name: str, revision: Optional[str] = None, subfolder: Optional[str] = None
 ) -> str:
     """Download a TensorFlow model from the Hugging Face Hub and return its local path.
 
@@ -859,6 +860,10 @@ def download_remote_model_weights(
         Hub repo id, e.g. ``"my-org/prosit-intensity"``.
     revision : str, optional
         Branch, tag or commit to download. Defaults to the main branch.
+    subfolder : str, optional
+        The folder of the repo that holds the bundle, for a repo with several
+        (see :meth:`~dlomix.pipelines.InferencePipeline.push_to_hub`). Defaults to
+        the repo's root.
 
     Returns
     -------
@@ -868,16 +873,22 @@ def download_remote_model_weights(
     """
     from huggingface_hub import hf_hub_download
 
+    # before the try: an invalid folder name is not a failed download
+    subfolder = validated_subfolder(subfolder)
     # the file name InferencePipeline.save writes for TensorFlow models
     # (dlomix.pipelines.predictor.TF_MODEL_FILE; not imported, pipelines imports models)
     try:
         return hf_hub_download(
-            repo_id=model_name, filename="model.keras", revision=revision
+            repo_id=model_name,
+            filename="model.keras",
+            revision=revision,
+            subfolder=subfolder,
         )
     except Exception as e:
+        where = "" if subfolder is None else f" (folder '{subfolder}')"
         raise ValueError(
             f"Could not download 'model.keras' from the Hugging Face Hub repo "
-            f"'{model_name}'. base_model_name must be the repo id of a DLOmix "
+            f"'{model_name}'{where}. base_model_name must be the repo id of a DLOmix "
             f"inference bundle saved on the TensorFlow backend "
             f"(InferencePipeline.push_to_hub): {e}"
         ) from e

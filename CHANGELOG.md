@@ -21,6 +21,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unmodified token the pretrained alphabet does not have keeps the mean row, with a
   warning that names it. `random_seed` has no effect on this strategy. It is a baseline
   to compare the other strategies against, not a recommended default.
+- **`dlomix.reports.evaluate_intensity` on PyTorch.** It predicts and scores a split for
+  a PyTorch model in one call, with the signature and the returned frame it has for a
+  Keras model; it previously raised `TypeError`. The model predicts on the device it is
+  on, in evaluation mode, and is left in the mode it was in.
+- **`CyclicLR` on PyTorch.** `from dlomix.callbacks import CyclicLR` is now the same
+  line on both backends: on PyTorch it takes the Keras callback's argument names and
+  defaults (`base_lr`, `max_lr`, `step_size`, `mode`, `gamma`, `scale_fn`,
+  `scale_mode`) and its `scheduler(optimizer)` method returns a
+  `torch.optim.lr_scheduler.CyclicLR` for a training loop of your own, to be stepped
+  once per batch. PyTorch implements the schedule itself and computes the same
+  learning rates, so this is a wrapper, not a second implementation: both backends'
+  tests assert against one NumPy restatement of the Keras `clr()`, batch for batch.
+  Only the learning rate is cycled, as in Keras (`cycle_momentum=False`).
+- **`subfolder=` for loading from and saving to the Hugging Face Hub**, so that one
+  repository can hold several bundles, one per folder, as `transformers` and
+  `diffusers` do. `InferencePipeline.push_to_hub(..., subfolder=...)` uploads into the
+  folder and deletes stale files **only inside it**: files outside it, the
+  repository's root `README.md` included, are never changed or deleted, and the
+  folder gets its own model card showing the one-call load.
+  `InferencePipeline.from_pretrained(..., subfolder=...)` downloads only that folder,
+  and names the repository, revision and folder when it holds no bundle.
+  `FineTunePipeline.from_pretrained` and `download_remote_model_weights` pass it on;
+  in `FineTunePipeline.from_pretrained` it raises `ValueError` with a local path or a
+  pipeline as `base`. The folder must be a relative path without `..`, backslashes or
+  wildcards. The new argument comes last in each signature, so no positional call
+  changes. Without `subfolder` nothing changes: a push still mirrors the whole
+  repository to one bundle.
 
 ### Fixed
 - **`masked_spectral_distance` scored a diverged model as a perfect match on

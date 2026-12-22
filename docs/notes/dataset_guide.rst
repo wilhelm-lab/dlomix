@@ -531,6 +531,27 @@ pickled ``model.pt`` and is refused; convert one from a trusted source once with
 
    InferencePipeline.load("old_bundle", allow_pickle=True).save("new_bundle")
 
+Sharing models on the Hub
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default a Hub repository holds one bundle, at its root, and every ``push_to_hub`` mirrors
+the repository to it: files of earlier pushes that the bundle no longer has are deleted.
+
+For a collection of models, such as those of one study, put each bundle in a folder of one
+repository with ``subfolder``, the argument ``transformers`` and ``diffusers`` use for the
+same purpose:
+
+.. code-block:: python
+
+   pipeline.push_to_hub("my-org/my-study", subfolder="models/rt")
+   pipeline = InferencePipeline.from_pretrained("my-org/my-study", subfolder="models/rt")
+
+A push with ``subfolder`` mirrors only that folder. Files outside it, including the
+repository's own ``README.md``, are never changed or deleted, so the card of the collection
+stays yours; each folder gets a model card of its own. ``from_pretrained`` downloads only the
+folder. ``FineTunePipeline.from_pretrained`` and ``download_remote_model_weights`` take the
+same argument.
+
 Loading pipelines from other people
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

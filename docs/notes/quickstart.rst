@@ -56,8 +56,33 @@ on a split in one call, with the predictions post-processed as Prosit does:
    scores = evaluate_intensity(model, dataset)  # one row per spectrum
    scores["spectral_angle"].median()
 
-Predictions made elsewhere (another tool, another backend) are scored the same way
+``evaluate_intensity`` takes a TensorFlow or a PyTorch model; the latter predicts on the
+device it is on. Predictions made elsewhere (another tool) are scored the same way
 with ``dlomix.reports.score_intensity_predictions(predictions, dataset)``.
+
+A cyclic learning rate
+======================
+
+``dlomix.callbacks.CyclicLR`` cycles the learning rate between two bounds
+(https://arxiv.org/abs/1506.01186). The same settings mean the same schedule on both
+backends; how they are applied differs, because PyTorch has no callbacks:
+
+.. code-block:: python
+
+   from dlomix.callbacks import CyclicLR
+
+   schedule = CyclicLR(base_lr=1e-5, max_lr=1e-3, step_size=4 * steps_per_epoch,
+                       mode="exp_range", gamma=0.95 ** (1 / (8 * steps_per_epoch)))
+
+   # TensorFlow: a Keras callback
+   model.fit(dataset.tensor_train_data, epochs=20, callbacks=[schedule])
+
+   # PyTorch: a scheduler for a training loop of your own, stepped once per batch
+   scheduler = schedule.scheduler(optimizer)
+   for batch in dataset.tensor_train_data:
+       ...
+       optimizer.step()
+       scheduler.step()
 
 Fine-tuning a published model on new modifications
 ==================================================
