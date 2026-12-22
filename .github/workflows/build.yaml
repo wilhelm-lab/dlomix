@@ -106,7 +106,7 @@ jobs:
         run: |
           python -c "
           import sys, dlomix, keras
-          from dlomix import data, models, losses, eval, layers
+          from dlomix import data, models, losses, eval, layers, reports
           assert keras.backend.backend() == 'torch', keras.backend.backend()
           assert 'tensorflow' not in sys.modules, 'the torch backend must not import TensorFlow'
           print('dlomix', dlomix.__version__, '| backend', dlomix._BACKEND, '| keras', keras.backend.backend())
@@ -130,6 +130,7 @@ jobs:
             tests/test_environment_report.py \
             tests/test_backend_equivalence.py \
             tests/test_postprocessing.py \
+            tests/test_evaluation_torch.py \
             tests/test_inference_pipeline.py \
             tests/test_serialization_torch.py \
             tests/test_tokens.py \

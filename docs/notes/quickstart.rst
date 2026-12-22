@@ -56,7 +56,8 @@ on a split in one call, with the predictions post-processed as Prosit does:
    scores = evaluate_intensity(model, dataset)  # one row per spectrum
    scores["spectral_angle"].median()
 
-Predictions made elsewhere (another tool, another backend) are scored the same way
+``evaluate_intensity`` takes a TensorFlow or a PyTorch model; the latter predicts on the
+device it is on. Predictions made elsewhere (another tool) are scored the same way
 with ``dlomix.reports.score_intensity_predictions(predictions, dataset)``.
 
 Fine-tuning a published model on new modifications

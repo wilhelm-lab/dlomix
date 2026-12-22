@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unmodified token the pretrained alphabet does not have keeps the mean row, with a
   warning that names it. `random_seed` has no effect on this strategy. It is a baseline
   to compare the other strategies against, not a recommended default.
+- **`dlomix.reports.evaluate_intensity` on PyTorch.** It predicts and scores a split for
+  a PyTorch model in one call, with the signature and the returned frame it has for a
+  Keras model; it previously raised `TypeError`. The model predicts on the device it is
+  on, in evaluation mode, and is left in the mode it was in.
 
 ### Fixed
 - **`masked_spectral_distance` scored a diverged model as a perfect match on
