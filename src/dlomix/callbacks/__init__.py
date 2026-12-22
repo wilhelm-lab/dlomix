@@ -8,4 +8,6 @@ if _BACKEND in TENSORFLOW_BACKEND:
     __all__.append("CyclicLR")
 
 elif _BACKEND in PYTORCH_BACKEND:
-    pass
+    from .cyclic_lr_torch import CyclicLR
+
+    __all__.append("CyclicLR")

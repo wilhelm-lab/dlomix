@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a PyTorch model in one call, with the signature and the returned frame it has for a
   Keras model; it previously raised `TypeError`. The model predicts on the device it is
   on, in evaluation mode, and is left in the mode it was in.
+- **`CyclicLR` on PyTorch.** `from dlomix.callbacks import CyclicLR` is now the same
+  line on both backends: on PyTorch it takes the Keras callback's argument names and
+  defaults (`base_lr`, `max_lr`, `step_size`, `mode`, `gamma`, `scale_fn`,
+  `scale_mode`) and its `scheduler(optimizer)` method returns a
+  `torch.optim.lr_scheduler.CyclicLR` for a training loop of your own, to be stepped
+  once per batch. PyTorch implements the schedule itself and computes the same
+  learning rates, so this is a wrapper, not a second implementation: both backends'
+  tests assert against one NumPy restatement of the Keras `clr()`, batch for batch.
+  Only the learning rate is cycled, as in Keras (`cycle_momentum=False`).
 
 ### Fixed
 - **`masked_spectral_distance` scored a diverged model as a perfect match on
