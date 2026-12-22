@@ -224,6 +224,30 @@ class TestSetupAndFinetune:
         assert pipeline.base_model_weights_filepath == saved_intensity_model
         assert pipeline.model is not None
 
+    def test_download_remote_model_weights_from_a_folder(self):
+        from dlomix.models import download_remote_model_weights
+
+        with patch("huggingface_hub.hf_hub_download", return_value="x") as download:
+            download_remote_model_weights("user/study", revision="v1", subfolder="a/")
+            download_remote_model_weights("user/rt-model")
+
+        assert download.call_args_list[0].kwargs == {
+            "repo_id": "user/study",
+            "filename": "model.keras",
+            "revision": "v1",
+            "subfolder": "a",
+        }
+        assert download.call_args_list[1].kwargs["subfolder"] is None
+
+    def test_download_remote_model_weights_refuses_an_invalid_folder(self):
+        from dlomix.models import download_remote_model_weights
+
+        # reported as an invalid name, not as a failed download
+        with patch("huggingface_hub.hf_hub_download") as download:
+            with pytest.raises(ValueError, match="subfolder must be"):
+                download_remote_model_weights("user/study", subfolder="../a")
+        download.assert_not_called()
+
     def test_new_model_vocab_is_used_to_encode_the_dataset(
         self,
         saved_intensity_model,
@@ -808,6 +832,37 @@ class TestFromPretrained:
         np.testing.assert_array_equal(known_after, known)
         assert not _changed(body, body_after)
         assert not np.array_equal(new_after, new)
+
+    def test_subfolder_is_passed_on_for_a_hub_repo_id(self, base, monkeypatch):
+        calls = []
+
+        def from_pretrained(repo_id, **kwargs):
+            calls.append((repo_id, kwargs))
+            return base
+
+        monkeypatch.setattr(InferencePipeline, "from_pretrained", from_pretrained)
+        data = _raw_data([f"A{NEW_TOKEN}{rest}" for rest in "ACDEF"] * 4)
+
+        pipeline = FineTunePipeline.from_pretrained(
+            "user/study",
+            data,
+            label_column="label",
+            initialization_strategy="mean",
+            dataset_kwargs=self.DATASET_KWARGS,
+            revision="v1",
+            subfolder="models/a",
+        )
+
+        assert calls == [("user/study", {"revision": "v1", "subfolder": "models/a"})]
+        assert pipeline.new_tokens == [NEW_TOKEN]
+
+    def test_subfolder_with_a_local_base_raises(self, base, tmp_path):
+        base.save(str(tmp_path / "bundle"))
+        data = _raw_data(["ACD"])
+
+        for local in (base, str(tmp_path / "bundle"), tmp_path / "bundle"):
+            with pytest.raises(ValueError, match="folder itself"):
+                FineTunePipeline.from_pretrained(local, data, subfolder="a")
 
     def test_settings_of_the_bundle_cannot_be_overridden(self, base):
         with pytest.raises(ValueError, match="max_seq_len"):

@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .._hub import validated_subfolder
 from ..config import _BACKEND, PYTORCH_BACKEND
 from ..data.inference import PeptidePreprocessor
 from ..data.processing.chain import padded_sequence_length
@@ -288,26 +289,42 @@ class InferencePipeline:
         token: str = None,
         private: bool = False,
         commit_message: str = "Upload dlomix inference pipeline",
+        subfolder: str = None,
     ) -> str:
         """Push the bundled model + preprocessor to a HuggingFace Hub repo.
 
         The repo holds the same files as :meth:`save` (preprocessor, model, metadata)
         plus an auto-generated model card. Returns the repo id.
+
+        Without ``subfolder`` the repo is one bundle: every push mirrors it, and files
+        of earlier pushes that the bundle does not have are deleted.
+
+        With ``subfolder`` (e.g. ``"models/rt"``) the bundle goes into that folder of
+        the repo, so one repo can hold several, as for the models of one study. The
+        push mirrors only that folder: files outside it, the repo's own
+        ``README.md`` included, are never changed or deleted. The model card is
+        written into the folder and shows how to load it with
+        :meth:`from_pretrained`'s ``subfolder``.
         """
         import tempfile
 
         from huggingface_hub import HfApi, create_repo
 
+        subfolder = validated_subfolder(subfolder)
+        # deletions apply inside path_in_repo only (huggingface_hub >= 0.20)
+        folder = {} if subfolder is None else {"path_in_repo": subfolder}
+
         create_repo(repo_id, token=token, private=private, exist_ok=True)
         with tempfile.TemporaryDirectory() as tmp:
             self.save(tmp, overwrite=True)
-            self._write_model_card(tmp, repo_id)
+            self._write_model_card(tmp, repo_id, subfolder=subfolder)
             HfApi(token=token).upload_folder(
                 repo_id=repo_id,
                 folder_path=tmp,
                 commit_message=commit_message,
-                # mirror the repo to the bundle: drop any stale files from prior pushes
+                # mirror the bundle's folder: drop any stale files from prior pushes
                 delete_patterns="*",
+                **folder,
             )
         return repo_id
 
@@ -318,12 +335,18 @@ class InferencePipeline:
         token: str = None,
         revision: str = None,
         allow_pickle: bool = False,
+        subfolder: str = None,
         **snapshot_kwargs,
     ) -> "InferencePipeline":
         """Load a pipeline previously pushed with :meth:`push_to_hub`.
 
         The repo's files are written by whoever pushed it: load repos from sources you
         trust, and pin ``revision`` to a commit hash for a repo you depend on.
+
+        ``subfolder`` loads the bundle in that folder of the repo (e.g.
+        ``"models/rt"``), as pushed with :meth:`push_to_hub`'s ``subfolder``; only
+        that folder is downloaded. It cannot be combined with ``allow_patterns``.
+        Without it, the bundle at the repo's root is loaded.
 
         ``allow_pickle`` is passed to :meth:`load`: a PyTorch repo pushed with dlomix
         0.4.0 or earlier holds a pickle, which is refused unless it is True. Only set
@@ -333,12 +356,35 @@ class InferencePipeline:
         """
         from huggingface_hub import snapshot_download
 
+        subfolder = validated_subfolder(subfolder)
+        if subfolder is not None:
+            if "allow_patterns" in snapshot_kwargs:
+                raise ValueError(
+                    "subfolder downloads only that folder of the repository; pass "
+                    "either subfolder or allow_patterns, not both."
+                )
+            snapshot_kwargs["allow_patterns"] = f"{subfolder}/*"
+
         local_dir = snapshot_download(
             repo_id=repo_id, token=token, revision=revision, **snapshot_kwargs
         )
-        return cls.load(local_dir, allow_pickle=allow_pickle)
+        if subfolder is None:
+            return cls.load(local_dir, allow_pickle=allow_pickle)
 
-    def _write_model_card(self, directory: str, repo_id: str) -> None:
+        bundle = Path(local_dir) / subfolder
+        if not (bundle / PIPELINE_META_NAME).is_file():
+            raise FileNotFoundError(
+                f"The folder '{subfolder}' of the Hugging Face Hub repository "
+                f"'{repo_id}' (revision {revision or 'main'!r}) holds no dlomix "
+                f"inference pipeline: it has no {PIPELINE_META_NAME}. Check the "
+                "folder name, or push the pipeline there with "
+                "push_to_hub(..., subfolder=...)."
+            )
+        return cls.load(str(bundle), allow_pickle=allow_pickle)
+
+    def _write_model_card(
+        self, directory: str, repo_id: str, subfolder: str = None
+    ) -> None:
         backend = "pytorch" if _IS_TORCH else "tensorflow"
         model_format = (
             f"safetensors (`{TORCH_MODEL_FILE}` + `model_config.json`)"
@@ -362,6 +408,12 @@ class InferencePipeline:
                 f"you do not supply them."
             )
         features_note = ("\n\n" + "\n\n".join(notes)) if notes else ""
+        title = repo_id if subfolder is None else f"{repo_id} / {subfolder}"
+        load_arguments = (
+            f'"{repo_id}"'
+            if subfolder is None
+            else f'"{repo_id}", subfolder="{subfolder}"'
+        )
 
         card = f"""---
 tags:
@@ -370,7 +422,7 @@ tags:
 library_name: dlomix
 ---
 
-# {repo_id}
+# {title}
 
 A [DLOmix](https://github.com/wilhelm-lab/dlomix) inference pipeline bundling a
 `{type(self.model).__name__}` model with its `PeptidePreprocessor`.
@@ -385,7 +437,7 @@ A [DLOmix](https://github.com/wilhelm-lab/dlomix) inference pipeline bundling a
 ```python
 from dlomix.pipelines import InferencePipeline
 
-pipeline = InferencePipeline.from_pretrained("{repo_id}")
+pipeline = InferencePipeline.from_pretrained({load_arguments})
 predictions = {predict_block}
 ```
 

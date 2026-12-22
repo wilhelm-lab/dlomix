@@ -349,6 +349,7 @@ class FineTunePipeline:
         learning_rate: float = 1e-4,
         revision: str | None = None,
         dataset_kwargs: dict | None = None,
+        subfolder: str | None = None,
     ) -> "FineTunePipeline":
         """Create a ready-to-use pipeline from a pretrained bundle and new data.
 
@@ -400,17 +401,33 @@ class FineTunePipeline:
             Further arguments of :class:`~dlomix.data.FragmentIonIntensityDataset`,
             e.g. ``val_ratio``, ``dataset_columns_to_keep`` or ``shuffle``. The
             bundle's settings and the alphabet cannot be changed here.
+        subfolder:
+            The folder of the Hub repo that holds the bundle, when ``base`` is a
+            repo id with several (see
+            :meth:`~dlomix.pipelines.InferencePipeline.push_to_hub`). With a local
+            path or a pipeline as ``base`` it raises ``ValueError``: pass the
+            folder's own path instead.
 
         Attributes set: ``dataset``, ``model``, ``new_tokens``, ``best_fit_info``.
         """
         _require_tensorflow("from_pretrained")
         from .predictor import InferencePipeline
 
+        is_repo_id = isinstance(base, (str, Path)) and not Path(base).exists()
+        if subfolder is not None and not is_repo_id:
+            # ignoring it would load another model than the one asked for
+            raise ValueError(
+                "subfolder selects a folder of a Hugging Face Hub repository, but "
+                f"base is a {'local path' if isinstance(base, (str, Path)) else 'pipeline'}. "
+                "Pass the path of the folder itself as base instead."
+            )
         if isinstance(base, (str, Path)):
             base = (
                 InferencePipeline.load(str(base))
-                if Path(base).exists()
-                else InferencePipeline.from_pretrained(str(base), revision=revision)
+                if not is_repo_id
+                else InferencePipeline.from_pretrained(
+                    str(base), revision=revision, subfolder=subfolder
+                )
             )
         settings = base.preprocessor.dataset_settings
         dataset_kwargs = dict(dataset_kwargs or {})

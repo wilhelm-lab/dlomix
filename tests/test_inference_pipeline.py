@@ -91,12 +91,11 @@ def rt_dataset():
         )
 
 
-@pytest.fixture(scope="module")  # read-only in every test
-def rt_model(rt_dataset):
+def _built_rt_model(rt_dataset):
+    """A new retention time model, its parameters built on real tensors."""
     model = PrositRetentionTimePredictor(
         seq_length=22, alphabet=rt_dataset.extended_alphabet
     )
-    # build/initialize parameters on real tensors
     if DATASET_TYPE == "pt":
         import torch
 
@@ -106,6 +105,11 @@ def rt_model(rt_dataset):
     else:
         model.predict(rt_dataset.tensor_train_data, verbose=0)
     return model
+
+
+@pytest.fixture(scope="module")  # read-only in every test
+def rt_model(rt_dataset):
+    return _built_rt_model(rt_dataset)
 
 
 def test_predict_on_raw_sequences(rt_dataset, rt_model):
@@ -621,3 +625,185 @@ def test_tensorflow_bundle_is_unchanged(rt_dataset, rt_model, tmp_path):
     # the same signature on both backends: accepted, and ignored
     loaded = InferencePipeline.load(str(save_dir), allow_pickle=True)
     np.testing.assert_allclose(loaded.predict(_SEQS), pipe.predict(_SEQS), atol=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# subfolder: several bundles in one Hub repository
+# ---------------------------------------------------------------------------
+
+
+class _FakeHub:
+    """An in-memory Hub repository store, standing in for the network only.
+
+    ``huggingface_hub``'s own ``upload_folder`` runs: it decides which files are
+    added and which are deleted. This fake answers its two network calls, the
+    listing of a repo's files and the commit, and the model card's YAML check.
+    ``hf_xet`` is switched off so that the upload commits through ``create_commit``;
+    the deletions are computed before that branch, the same on both paths.
+    """
+
+    def __init__(self, tmp_path):
+        self.repos = {}
+        self.downloads = []
+        self._tmp = tmp_path
+        self._snapshots = 0
+
+    def install(self, monkeypatch):
+        import huggingface_hub
+        import huggingface_hub.hf_api
+        from huggingface_hub import CommitOperationDelete
+
+        hub = self
+
+        class FakeApi(huggingface_hub.HfApi):
+            def list_repo_files(self, repo_id, **kwargs):
+                return sorted(hub.repos[repo_id])
+
+            def _validate_yaml(self, content, **kwargs):
+                pass
+
+            def create_commit(self, repo_id, operations, **kwargs):
+                files = hub.repos[repo_id]
+                for operation in operations:
+                    if isinstance(operation, CommitOperationDelete):
+                        del files[operation.path_in_repo]
+                    else:
+                        files[operation.path_in_repo] = Path(
+                            operation.path_or_fileobj
+                        ).read_bytes()
+
+        def create_repo(repo_id, **kwargs):
+            # a new Hub repo starts with its .gitattributes
+            hub.repos.setdefault(repo_id, {".gitattributes": b"*.keras filter=lfs"})
+
+        monkeypatch.setattr(huggingface_hub, "HfApi", FakeApi)
+        monkeypatch.setattr(huggingface_hub, "create_repo", create_repo)
+        monkeypatch.setattr(huggingface_hub, "snapshot_download", self.snapshot)
+        monkeypatch.setattr(
+            huggingface_hub.hf_api, "is_xet_available", lambda: False, raising=False
+        )
+        return self
+
+    def snapshot(self, repo_id, revision=None, allow_patterns=None, **kwargs):
+        """The files matching ``allow_patterns``, filtered as huggingface_hub does."""
+        from huggingface_hub.utils import filter_repo_objects
+
+        self.downloads.append({"revision": revision, "allow_patterns": allow_patterns})
+        self._snapshots += 1
+        local_dir = self._tmp / f"snapshot-{self._snapshots}"
+        files = self.repos[repo_id]
+        for name in filter_repo_objects(files, allow_patterns=allow_patterns):
+            (local_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            (local_dir / name).write_bytes(files[name])
+        local_dir.mkdir(exist_ok=True)
+        return str(local_dir)
+
+
+@pytest.fixture
+def fake_hub(tmp_path, monkeypatch):
+    return _FakeHub(tmp_path).install(monkeypatch)
+
+
+def test_subfolder_round_trip_of_two_bundles_in_one_repo(
+    rt_dataset, rt_model, fake_hub
+):
+    pipelines = {
+        "models/a": InferencePipeline.from_model_and_dataset(rt_model, rt_dataset),
+        "models/b": InferencePipeline.from_model_and_dataset(
+            _built_rt_model(rt_dataset), rt_dataset
+        ),
+    }
+    expected = {
+        folder: pipeline.predict(RAW_SEQUENCES)
+        for folder, pipeline in pipelines.items()
+    }
+    # two different models, so loading the wrong folder cannot pass
+    assert not np.allclose(expected["models/a"], expected["models/b"])
+
+    for folder, pipeline in pipelines.items():
+        pipeline.push_to_hub("user/study", subfolder=folder)
+
+    for folder in pipelines:
+        loaded = InferencePipeline.from_pretrained(
+            "user/study", revision="v1", subfolder=folder
+        )
+        np.testing.assert_allclose(
+            loaded.predict(RAW_SEQUENCES), expected[folder], rtol=1e-6, atol=1e-6
+        )
+    # only the folder is downloaded, at the revision asked for
+    assert fake_hub.downloads[-1] == {"revision": "v1", "allow_patterns": "models/b/*"}
+
+
+def test_push_to_a_folder_changes_only_that_folder(rt_dataset, rt_model, fake_hub):
+    pipeline = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    pipeline.push_to_hub("user/study", subfolder="b")
+    repo = fake_hub.repos["user/study"]
+    repo["README.md"] = b"# The study's own card"
+    repo["ab/notes.txt"] = b"a folder whose name starts like 'a'"
+    outside = dict(repo)
+
+    pipeline.push_to_hub("user/study", subfolder="a")
+    repo["a/stale.txt"] = b"left by an earlier push"
+    pipeline.push_to_hub("user/study", subfolder="a/")  # a trailing / is dropped
+
+    assert "a/stale.txt" not in repo
+    assert {name: repo[name] for name in outside} == outside
+    assert "a/dlomix_inference_pipeline.json" in repo
+    card = repo["a/README.md"].decode()
+    assert "# user/study / a" in card
+    assert 'InferencePipeline.from_pretrained("user/study", subfolder="a")' in card
+
+
+def test_push_without_subfolder_still_mirrors_the_whole_repo(
+    rt_dataset, rt_model, fake_hub
+):
+    pipeline = InferencePipeline.from_model_and_dataset(rt_model, rt_dataset)
+    pipeline.push_to_hub("user/rt-model", subfolder="b")
+    fake_hub.repos["user/rt-model"]["stale.txt"] = b"left by an earlier push"
+
+    pipeline.push_to_hub("user/rt-model")
+
+    repo = fake_hub.repos["user/rt-model"]
+    assert not any(name.startswith("b/") for name in repo)
+    assert "stale.txt" not in repo
+    assert ".gitattributes" in repo  # huggingface_hub never deletes it
+    assert 'InferencePipeline.from_pretrained("user/rt-model")' in (
+        repo["README.md"].decode()
+    )
+
+
+def test_from_pretrained_names_a_folder_without_a_bundle(
+    rt_dataset, rt_model, fake_hub
+):
+    InferencePipeline.from_model_and_dataset(rt_model, rt_dataset).push_to_hub(
+        "user/study", subfolder="a"
+    )
+
+    with pytest.raises(FileNotFoundError, match=r"'b'.*'user/study'.*'v2'"):
+        InferencePipeline.from_pretrained("user/study", revision="v2", subfolder="b")
+
+
+def test_from_pretrained_refuses_subfolder_with_allow_patterns(fake_hub):
+    with pytest.raises(ValueError, match="either subfolder or allow_patterns"):
+        InferencePipeline.from_pretrained(
+            "user/study", subfolder="a", allow_patterns="*.json"
+        )
+    assert fake_hub.downloads == []
+
+
+@pytest.mark.parametrize(
+    "subfolder",
+    ["", "/", "/a", "../a", "a/../b", "a//b", "./a", "a\\b", "a*", "a?", "a[1]", 3],
+)
+def test_an_invalid_subfolder_raises_before_any_transfer(
+    subfolder, fake_hub, rt_dataset, rt_model
+):
+    error = TypeError if not isinstance(subfolder, str) else ValueError
+    with pytest.raises(error, match="subfolder must be"):
+        InferencePipeline.from_pretrained("user/study", subfolder=subfolder)
+    with pytest.raises(error, match="subfolder must be"):
+        InferencePipeline.from_model_and_dataset(rt_model, rt_dataset).push_to_hub(
+            "user/study", subfolder=subfolder
+        )
+    assert fake_hub.downloads == []
+    assert fake_hub.repos == {}

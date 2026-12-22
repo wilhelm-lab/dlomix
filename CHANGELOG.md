@@ -34,6 +34,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   learning rates, so this is a wrapper, not a second implementation: both backends'
   tests assert against one NumPy restatement of the Keras `clr()`, batch for batch.
   Only the learning rate is cycled, as in Keras (`cycle_momentum=False`).
+- **`subfolder=` for loading from and saving to the Hugging Face Hub**, so that one
+  repository can hold several bundles, one per folder, as `transformers` and
+  `diffusers` do. `InferencePipeline.push_to_hub(..., subfolder=...)` uploads into the
+  folder and deletes stale files **only inside it**: files outside it, the
+  repository's root `README.md` included, are never changed or deleted, and the
+  folder gets its own model card showing the one-call load.
+  `InferencePipeline.from_pretrained(..., subfolder=...)` downloads only that folder,
+  and names the repository, revision and folder when it holds no bundle.
+  `FineTunePipeline.from_pretrained` and `download_remote_model_weights` pass it on;
+  in `FineTunePipeline.from_pretrained` it raises `ValueError` with a local path or a
+  pipeline as `base`. The folder must be a relative path without `..`, backslashes or
+  wildcards. The new argument comes last in each signature, so no positional call
+  changes. Without `subfolder` nothing changes: a push still mirrors the whole
+  repository to one bundle.
 
 ### Fixed
 - **`masked_spectral_distance` scored a diverged model as a perfect match on
