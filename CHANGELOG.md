@@ -32,6 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disagreed. `NaN` is now kept rather than clipped, and both backends report `NaN`.
   Finite inputs are unaffected, a perfect match is still exactly 0, and rounding error
   is still clipped.
+- **`FineTunePipeline.finetune` compared the wrong model with the starting one.**
+  With `keep_starting_model=True` the starting validation loss was compared with the
+  *lowest* loss in the history, but training does not necessarily return that epoch:
+  without `restore_best_weights` it returns the last epoch, and
+  `EarlyStopping(min_delta > 0)` restores the last epoch that beat the best by
+  `min_delta`, which can be a different epoch. The model training returns is now
+  evaluated once more on the validation data, and the starting weights are restored
+  when that model is not better than the one fine-tuning started from. **Behaviour
+  change:** a run without `restore_best_weights` whose last epoch is worse than the
+  start, but whose best epoch was better, now returns the starting model and reports
+  `kept_model == "starting"`; it previously returned the last epoch. The PyTorch path
+  will use the same rule.
 - **The best-fit search builds its datasets in one process.** `initialization_strategy="best-fit"`
   builds a throwaway `FragmentIonIntensityDataset` per candidate token, in a process
   that has usually just trained a model. With a `num_proc` other than `None` in
