@@ -14,3 +14,9 @@ Submodules
    :members:
    :show-inheritance:
    :undoc-members:
+
+
+.. automodule:: dlomix.callbacks.cyclic_lr_torch
+   :members:
+   :show-inheritance:
+   :undoc-members:

@@ -5,6 +5,85 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.4.2] - 2026-12-23
+
+### Added
+- **`initialization_strategy="unmodified"` for the vocabulary expansion.** A fourth way
+  to initialize the embeddings of new tokens, next to `"random"`, `"mean"` and
+  `"best-fit"`, in `expand_embedding_vocabulary`, `adapt_pretrained_model`,
+  `load_and_adapt_pretrained_model` and `FineTunePipeline`. Every new token starts from
+  the embedding of its unmodified residue or terminus (`R[UNIMOD:7]` → `R`,
+  `[UNIMOD:1]-` → `[]-`, `-[UNIMOD:2]` → `-[]`), so before any training the expanded
+  model predicts for a peptide with new tokens what the pretrained model predicts for
+  the same peptide with each new token read as its unmodified token. A new token whose
+  unmodified token the pretrained alphabet does not have keeps the mean row, with a
+  warning that names it. `random_seed` has no effect on this strategy. It is a baseline
+  to compare the other strategies against, not a recommended default.
+- **`dlomix.reports.evaluate_intensity` on PyTorch.** It predicts and scores a split for
+  a PyTorch model in one call, with the signature and the returned frame it has for a
+  Keras model; it previously raised `TypeError`. The model predicts on the device it is
+  on, in evaluation mode, and is left in the mode it was in.
+- **`CyclicLR` on PyTorch.** `from dlomix.callbacks import CyclicLR` is now the same
+  line on both backends: on PyTorch it takes the Keras callback's argument names and
+  defaults (`base_lr`, `max_lr`, `step_size`, `mode`, `gamma`, `scale_fn`,
+  `scale_mode`) and its `scheduler(optimizer)` method returns a
+  `torch.optim.lr_scheduler.CyclicLR` for a training loop of your own, to be stepped
+  once per batch. PyTorch implements the schedule itself and computes the same
+  learning rates, so this is a wrapper, not a second implementation: both backends'
+  tests assert against one NumPy restatement of the Keras `clr()`, batch for batch.
+  Only the learning rate is cycled, as in Keras (`cycle_momentum=False`).
+- **`subfolder=` for loading from and saving to the Hugging Face Hub**, so that one
+  repository can hold several bundles, one per folder, as `transformers` and
+  `diffusers` do. `InferencePipeline.push_to_hub(..., subfolder=...)` uploads into the
+  folder and deletes stale files **only inside it**: files outside it, the
+  repository's root `README.md` included, are never changed or deleted, and the
+  folder gets its own model card showing the one-call load.
+  `InferencePipeline.from_pretrained(..., subfolder=...)` downloads only that folder,
+  and names the repository, revision and folder when it holds no bundle.
+  `FineTunePipeline.from_pretrained` and `download_remote_model_weights` pass it on;
+  in `FineTunePipeline.from_pretrained` it raises `ValueError` with a local path or a
+  pipeline as `base`. The folder must be a relative path without `..`, backslashes or
+  wildcards. The new argument comes last in each signature, so no positional call
+  changes. Without `subfolder` nothing changes: a push still mirrors the whole
+  repository to one bundle.
+
+### Fixed
+- **`masked_spectral_distance` scored a diverged model as a perfect match on
+  TensorFlow.** The clip that keeps float32 rounding error inside `arccos`' domain
+  returns the upper bound for `NaN` on TensorFlow, and `arccos(1)` is 0: a model whose
+  predictions had become `NaN` reported the *best possible* loss, so `EarlyStopping`
+  could treat a diverged epoch as the best one, and `FineTunePipeline.finetune` could
+  keep it. The PyTorch backend reported `NaN` for the same input, so the two backends
+  disagreed. `NaN` is now kept rather than clipped, and both backends report `NaN`.
+  Finite inputs are unaffected, a perfect match is still exactly 0, and rounding error
+  is still clipped.
+- **`FineTunePipeline.finetune` compared the wrong model with the starting one.**
+  With `keep_starting_model=True` the starting validation loss was compared with the
+  *lowest* loss in the history, but training does not necessarily return that epoch:
+  without `restore_best_weights` it returns the last epoch, and
+  `EarlyStopping(min_delta > 0)` restores the last epoch that beat the best by
+  `min_delta`, which can be a different epoch. The model training returns is now
+  evaluated once more on the validation data, and the starting weights are restored
+  when that model is not better than the one fine-tuning started from. **Behaviour
+  change:** a run without `restore_best_weights` whose last epoch is worse than the
+  start, but whose best epoch was better, now returns the starting model and reports
+  `kept_model == "starting"`; it previously returned the last epoch. The PyTorch path
+  will use the same rule.
+- **The best-fit search builds its datasets in one process.** `initialization_strategy="best-fit"`
+  builds a throwaway `FragmentIonIntensityDataset` per candidate token, in a process
+  that has usually just trained a model. With a `num_proc` other than `None` in
+  `best_fit_kwargs["dataset_kwargs"]`, Hugging Face forked that process and the forked
+  TensorFlow runtime hung or crashed, so a search after a `fit` in the same process
+  failed. These datasets are now always built in the calling process; `num_proc` is
+  ignored for them and documented as such. The scores and the picks are unchanged.
+- `timedelta` and `TimeDeltaMetric` returned the **largest** absolute error instead of
+  the smallest when `n * percentage < 1` (for example `percentage=0.05` on a batch of
+  fewer than 20 values): the percentile index was -1, which wraps to the last element.
+  It is now clamped to the first element. Results at the default `percentage=0.95` are
+  unchanged for every batch size. Thanks to @chenyangsu (#113).
+
 ## [0.4.1] - 2026-11-30
 
 ### Security

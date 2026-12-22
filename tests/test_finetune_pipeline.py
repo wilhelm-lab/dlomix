@@ -224,6 +224,30 @@ class TestSetupAndFinetune:
         assert pipeline.base_model_weights_filepath == saved_intensity_model
         assert pipeline.model is not None
 
+    def test_download_remote_model_weights_from_a_folder(self):
+        from dlomix.models import download_remote_model_weights
+
+        with patch("huggingface_hub.hf_hub_download", return_value="x") as download:
+            download_remote_model_weights("user/study", revision="v1", subfolder="a/")
+            download_remote_model_weights("user/rt-model")
+
+        assert download.call_args_list[0].kwargs == {
+            "repo_id": "user/study",
+            "filename": "model.keras",
+            "revision": "v1",
+            "subfolder": "a",
+        }
+        assert download.call_args_list[1].kwargs["subfolder"] is None
+
+    def test_download_remote_model_weights_refuses_an_invalid_folder(self):
+        from dlomix.models import download_remote_model_weights
+
+        # reported as an invalid name, not as a failed download
+        with patch("huggingface_hub.hf_hub_download") as download:
+            with pytest.raises(ValueError, match="subfolder must be"):
+                download_remote_model_weights("user/study", subfolder="../a")
+        download.assert_not_called()
+
     def test_new_model_vocab_is_used_to_encode_the_dataset(
         self,
         saved_intensity_model,
@@ -614,6 +638,127 @@ class TestKeepStartingModel:
         assert not hasattr(history, "kept_model")
         assert _changed(before, new_token_pipeline.model.get_weights())
 
+    # The rule compares the starting model with the model training returns, which
+    # with EarlyStopping(min_delta > 0) or without restore_best_weights need not be
+    # the epoch with the lowest validation loss. To choose each epoch's weights, the
+    # optimizer does not move them (learning rate 0) and a callback puts a chosen set
+    # in place after every batch, so each epoch ends with the weights the test chose.
+
+    @pytest.fixture
+    def weights(self, new_token_pipeline):
+        """Starting weights and three others, by validation loss:
+        better < good < start < bad."""
+        from dlomix.losses import masked_spectral_distance
+
+        model = new_token_pipeline.model
+        val = new_token_pipeline.dataset.tensor_val_data
+        start = model.get_weights()
+
+        def val_loss(w):
+            model.set_weights(w)
+            return model.evaluate(val, verbose=0, return_dict=True)["loss"]
+
+        model.compile(
+            optimizer=tf.keras.optimizers.SGD(learning_rate=1e-2),
+            loss=masked_spectral_distance,
+        )
+        train = new_token_pipeline.dataset.tensor_train_data
+        model.fit(train, epochs=1, verbose=0)
+        good = model.get_weights()
+        model.fit(train, epochs=4, verbose=0)
+        better = model.get_weights()
+        rng = np.random.default_rng(0)
+        bad = [w + rng.normal(0.0, 1.0, w.shape).astype(w.dtype) for w in start]
+
+        sets = {"start": start, "good": good, "better": better, "bad": bad}
+        losses = {name: val_loss(w) for name, w in sets.items()}
+        model.set_weights(start)
+        assert losses["better"] < losses["good"] < losses["start"] < losses["bad"]
+        return sets
+
+    @staticmethod
+    def _finetune(pipeline, per_epoch, early_stopping=None):
+        class EndEpochWith(tf.keras.callbacks.Callback):
+            def on_epoch_begin(self, epoch, logs=None):
+                self.epoch = epoch
+
+            def on_train_batch_end(self, batch, logs=None):
+                self.model.set_weights(per_epoch[self.epoch])
+
+        pipeline.epochs = len(per_epoch)
+        callbacks = [EndEpochWith()] + ([early_stopping] if early_stopping else [])
+        return pipeline.finetune(
+            optimizer=tf.keras.optimizers.SGD(learning_rate=0.0), callbacks=callbacks
+        )
+
+    @staticmethod
+    def _restoring_the_first_epoch():
+        # no later epoch beats the first by min_delta: the first is restored
+        return tf.keras.callbacks.EarlyStopping(
+            monitor="val_loss",
+            min_delta=1e9,
+            patience=10,
+            restore_best_weights=True,
+        )
+
+    def test_restored_epoch_worse_than_the_start(self, new_token_pipeline, weights):
+        """Early stopping restores an epoch worse than the start although a later
+        epoch was better: the starting model is kept."""
+        model = new_token_pipeline.model
+        stopping = self._restoring_the_first_epoch()
+
+        history = self._finetune(
+            new_token_pipeline,
+            [weights["bad"], weights["better"], weights["better"]],
+            stopping,
+        )
+
+        assert stopping.best_epoch == 0
+        assert min(history.history["val_loss"]) < history.starting_val_loss
+        assert history.kept_model == "starting"
+        assert not _changed(weights["start"], model.get_weights())
+
+    def test_restored_epoch_better_than_the_start(self, new_token_pipeline, weights):
+        """Early stopping restores an epoch better than the start, though not the
+        lowest: the restored epoch is kept."""
+        model = new_token_pipeline.model
+        stopping = self._restoring_the_first_epoch()
+
+        history = self._finetune(
+            new_token_pipeline,
+            [weights["good"], weights["better"], weights["bad"]],
+            stopping,
+        )
+
+        val_loss = history.history["val_loss"]
+        assert stopping.best_epoch == 0 != int(np.argmin(val_loss))
+        assert history.kept_model == "trained"
+        assert not _changed(weights["good"], model.get_weights())
+
+    def test_last_epoch_worse_than_the_start(self, new_token_pipeline, weights):
+        """Without early stopping training returns the last epoch: when it is worse
+        than the start, the starting model is kept, although an earlier epoch was
+        better (before 0.4.2 the last epoch was kept)."""
+        model = new_token_pipeline.model
+
+        history = self._finetune(
+            new_token_pipeline, [weights["better"], weights["bad"]]
+        )
+
+        assert min(history.history["val_loss"]) < history.starting_val_loss
+        assert history.kept_model == "starting"
+        assert not _changed(weights["start"], model.get_weights())
+
+    def test_nan_loss_keeps_the_start(self, new_token_pipeline, weights):
+        model = new_token_pipeline.model
+        nan = [np.full_like(w, np.nan) for w in weights["start"]]
+
+        history = self._finetune(new_token_pipeline, [nan])
+
+        assert np.isnan(history.history["val_loss"][-1])
+        assert history.kept_model == "starting"
+        assert not _changed(weights["start"], model.get_weights())
+
 
 class TestFromPretrained:
     """A pipeline from a pretrained bundle and raw data, and the same by hand."""
@@ -633,7 +778,7 @@ class TestFromPretrained:
             tf.keras.models.load_model(base_model_path), preprocessor
         )
 
-    @pytest.mark.parametrize("strategy", ["mean", "best-fit"])
+    @pytest.mark.parametrize("strategy", ["mean", "unmodified", "best-fit"])
     def test_equals_the_public_steps_done_by_hand(self, base, strategy):
         data = _raw_data([f"A{NEW_TOKEN}{rest}" for rest in "ACDEF"] * 4)
 
@@ -687,6 +832,33 @@ class TestFromPretrained:
         np.testing.assert_array_equal(known_after, known)
         assert not _changed(body, body_after)
         assert not np.array_equal(new_after, new)
+
+    def test_subfolder_is_passed_on_for_a_hub_repo_id(self, monkeypatch):
+        calls = []
+
+        class Downloaded(Exception):
+            """Stops the pipeline at the download, which is what is tested."""
+
+        def from_pretrained(repo_id, **kwargs):
+            calls.append((repo_id, kwargs))
+            raise Downloaded
+
+        monkeypatch.setattr(InferencePipeline, "from_pretrained", from_pretrained)
+
+        with pytest.raises(Downloaded):
+            FineTunePipeline.from_pretrained(
+                "user/study", _raw_data(["ACD"]), revision="v1", subfolder="models/a"
+            )
+
+        assert calls == [("user/study", {"revision": "v1", "subfolder": "models/a"})]
+
+    def test_subfolder_with_a_local_base_raises(self, base, tmp_path):
+        base.save(str(tmp_path / "bundle"))
+        data = _raw_data(["ACD"])
+
+        for local in (base, str(tmp_path / "bundle"), tmp_path / "bundle"):
+            with pytest.raises(ValueError, match="folder itself"):
+                FineTunePipeline.from_pretrained(local, data, subfolder="a")
 
     def test_settings_of_the_bundle_cannot_be_overridden(self, base):
         with pytest.raises(ValueError, match="max_seq_len"):

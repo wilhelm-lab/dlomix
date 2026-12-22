@@ -142,8 +142,11 @@ class FineTunePipeline:
     initialization_strategy:
         Strategy for initialising the embeddings of tokens that are new after a
         vocabulary expansion: ``"random"`` (Glorot uniform), ``"mean"`` (the mean
-        of the pretrained embeddings) or ``"best-fit"`` (the embedding of the
-        pretrained token that predicts the new token's spectra best).
+        of the pretrained embeddings), ``"unmodified"`` (the embedding of the new
+        token's unmodified residue or terminus: a baseline that predicts what the
+        pretrained model predicts with each new token read as its unmodified
+        token) or ``"best-fit"`` (the embedding of the pretrained token that
+        predicts the new token's spectra best).
     best_fit_kwargs:
         Required when ``initialization_strategy="best-fit"``.  Forwarded
         verbatim to :func:`load_and_adapt_pretrained_model`.  Must contain at
@@ -346,6 +349,7 @@ class FineTunePipeline:
         learning_rate: float = 1e-4,
         revision: str | None = None,
         dataset_kwargs: dict | None = None,
+        subfolder: str | None = None,
     ) -> "FineTunePipeline":
         """Create a ready-to-use pipeline from a pretrained bundle and new data.
 
@@ -376,7 +380,7 @@ class FineTunePipeline:
         label_column:
             Column with the observed intensities.
         initialization_strategy:
-            ``"random"``, ``"mean"`` or ``"best-fit"``, as in
+            ``"random"``, ``"mean"``, ``"unmodified"`` or ``"best-fit"``, as in
             :func:`~dlomix.models.load_and_adapt_pretrained_model`.
         best_fit_kwargs:
             Options of the best-fit search, e.g. ``n_examples_for_eval``. The
@@ -397,17 +401,33 @@ class FineTunePipeline:
             Further arguments of :class:`~dlomix.data.FragmentIonIntensityDataset`,
             e.g. ``val_ratio``, ``dataset_columns_to_keep`` or ``shuffle``. The
             bundle's settings and the alphabet cannot be changed here.
+        subfolder:
+            The folder of the Hub repo that holds the bundle, when ``base`` is a
+            repo id with several (see
+            :meth:`~dlomix.pipelines.InferencePipeline.push_to_hub`). With a local
+            path or a pipeline as ``base`` it raises ``ValueError``: pass the
+            folder's own path instead.
 
         Attributes set: ``dataset``, ``model``, ``new_tokens``, ``best_fit_info``.
         """
         _require_tensorflow("from_pretrained")
         from .predictor import InferencePipeline
 
+        is_repo_id = isinstance(base, (str, Path)) and not Path(base).exists()
+        if subfolder is not None and not is_repo_id:
+            # ignoring it would load another model than the one asked for
+            raise ValueError(
+                "subfolder selects a folder of a Hugging Face Hub repository, but "
+                f"base is a {'local path' if isinstance(base, (str, Path)) else 'pipeline'}. "
+                "Pass the path of the folder itself as base instead."
+            )
         if isinstance(base, (str, Path)):
             base = (
                 InferencePipeline.load(str(base))
-                if Path(base).exists()
-                else InferencePipeline.from_pretrained(str(base), revision=revision)
+                if not is_repo_id
+                else InferencePipeline.from_pretrained(
+                    str(base), revision=revision, subfolder=subfolder
+                )
             )
         settings = base.preprocessor.dataset_settings
         dataset_kwargs = dict(dataset_kwargs or {})
@@ -623,11 +643,15 @@ class FineTunePipeline:
 
             The model's ``trainable`` flags are the same after training as before.
         keep_starting_model:
-            If True (default), the validation loss of the model before training is
-            recorded, and when no epoch has a lower one, the starting weights are
-            restored: with little data, every epoch can be worse than the model
+            If True (default), the starting weights are restored when the model that
+            training returns is not better on the validation data than the model it
+            started from: with little data, every epoch can be worse than the model
             fine-tuning started from, and ``EarlyStopping(restore_best_weights=True)``
-            only returns the best trained epoch.
+            only returns the best trained epoch. The model training returns is the
+            last epoch, or with ``restore_best_weights`` the epoch early stopping
+            restored, which with ``min_delta > 0`` need not be the epoch with the
+            lowest validation loss; it is evaluated once more on the validation
+            data after training.
 
         Returns
         -------
@@ -679,16 +703,27 @@ class FineTunePipeline:
                 callbacks=callbacks or [],
             )
 
+            if keep_starting_model:
+                # the model as training returned it: the last epoch, or the one a
+                # callback restored, which need not be the lowest in the history
+                returned_val_loss = self.model.evaluate(
+                    self.dataset.tensor_val_data, verbose=0, return_dict=True
+                )["loss"]
+
         if keep_starting_model:
             history.starting_val_loss = starting_val_loss
-            history.kept_model = "trained"
-            # also when the loss became NaN: no epoch beat the starting model
-            if not min(history.history["val_loss"]) < starting_val_loss:
+            # Asked as "did it improve", never as ">=": a NaN loss compares False
+            # against everything, so a diverged model must fail this test, and it
+            # would pass the negated one.
+            trained_model_is_better = returned_val_loss < starting_val_loss
+            history.kept_model = "trained" if trained_model_is_better else "starting"
+
+            if not trained_model_is_better:
                 self.model.set_weights(starting_weights)
-                history.kept_model = "starting"
                 logger.warning(
-                    "No epoch had a lower validation loss than the starting model "
-                    "(%.6f): its weights were restored.",
+                    "The trained model's validation loss (%.6f) is not lower than the "
+                    "starting model's (%.6f): the starting weights were restored.",
+                    returned_val_loss,
                     starting_val_loss,
                 )
 
