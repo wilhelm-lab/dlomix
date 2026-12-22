@@ -792,18 +792,42 @@ def test_from_pretrained_refuses_subfolder_with_allow_patterns(fake_hub):
 
 
 @pytest.mark.parametrize(
+    "subfolder, expected",
+    [
+        (None, None),
+        ("a", "a"),
+        ("a/", "a"),
+        ("models/rt/", "models/rt"),
+        ("a.b-c_1", "a.b-c_1"),
+    ],
+)
+def test_validated_subfolder_accepts_a_relative_folder(subfolder, expected):
+    from dlomix._hub import validated_subfolder
+
+    assert validated_subfolder(subfolder) == expected
+
+
+@pytest.mark.parametrize(
     "subfolder",
     ["", "/", "/a", "../a", "a/../b", "a//b", "./a", "a\\b", "a*", "a?", "a[1]", 3],
 )
-def test_an_invalid_subfolder_raises_before_any_transfer(
-    subfolder, fake_hub, rt_dataset, rt_model
-):
+def test_validated_subfolder_refuses_anything_else(subfolder):
+    from dlomix._hub import validated_subfolder
+
     error = TypeError if not isinstance(subfolder, str) else ValueError
     with pytest.raises(error, match="subfolder must be"):
-        InferencePipeline.from_pretrained("user/study", subfolder=subfolder)
-    with pytest.raises(error, match="subfolder must be"):
+        validated_subfolder(subfolder)
+
+
+def test_an_invalid_subfolder_raises_before_any_transfer(
+    fake_hub, rt_dataset, rt_model
+):
+    # each entry point validates first; the names themselves are tested above
+    with pytest.raises(ValueError, match="subfolder must be"):
+        InferencePipeline.from_pretrained("user/study", subfolder="../a")
+    with pytest.raises(ValueError, match="subfolder must be"):
         InferencePipeline.from_model_and_dataset(rt_model, rt_dataset).push_to_hub(
-            "user/study", subfolder=subfolder
+            "user/study", subfolder="../a"
         )
     assert fake_hub.downloads == []
     assert fake_hub.repos == {}

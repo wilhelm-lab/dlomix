@@ -833,28 +833,24 @@ class TestFromPretrained:
         assert not _changed(body, body_after)
         assert not np.array_equal(new_after, new)
 
-    def test_subfolder_is_passed_on_for_a_hub_repo_id(self, base, monkeypatch):
+    def test_subfolder_is_passed_on_for_a_hub_repo_id(self, monkeypatch):
         calls = []
+
+        class Downloaded(Exception):
+            """Stops the pipeline at the download, which is what is tested."""
 
         def from_pretrained(repo_id, **kwargs):
             calls.append((repo_id, kwargs))
-            return base
+            raise Downloaded
 
         monkeypatch.setattr(InferencePipeline, "from_pretrained", from_pretrained)
-        data = _raw_data([f"A{NEW_TOKEN}{rest}" for rest in "ACDEF"] * 4)
 
-        pipeline = FineTunePipeline.from_pretrained(
-            "user/study",
-            data,
-            label_column="label",
-            initialization_strategy="mean",
-            dataset_kwargs=self.DATASET_KWARGS,
-            revision="v1",
-            subfolder="models/a",
-        )
+        with pytest.raises(Downloaded):
+            FineTunePipeline.from_pretrained(
+                "user/study", _raw_data(["ACD"]), revision="v1", subfolder="models/a"
+            )
 
         assert calls == [("user/study", {"revision": "v1", "subfolder": "models/a"})]
-        assert pipeline.new_tokens == [NEW_TOKEN]
 
     def test_subfolder_with_a_local_base_raises(self, base, tmp_path):
         base.save(str(tmp_path / "bundle"))

@@ -75,15 +75,15 @@ def assert_same_scores(result, expected):
     pd.testing.assert_frame_equal(result[others], expected[others])
 
 
-@pytest.mark.parametrize("split", ["train", "val"])
-def test_equals_scoring_predictions_made_by_hand_in_split_order(dataset, model, split):
-    rows = dataset.hf_dataset[split]
+def test_equals_scoring_predictions_made_by_hand_in_split_order(dataset, model):
+    # the training split is the shuffled one, so the case where order can go wrong
+    rows = dataset.hf_dataset["train"]
     assert len(rows) > dataset.batch_size  # several batches, so an order to get wrong
 
-    result = evaluate_intensity(model, dataset, split=split)
+    result = evaluate_intensity(model, dataset, split="train")
 
     by_hand = predict_by_hand(model, rows, ["sequence", *FEATURES])
-    assert_same_scores(result, score_intensity_predictions(by_hand, dataset, split))
+    assert_same_scores(result, score_intensity_predictions(by_hand, dataset, "train"))
     assert result["_parsed_sequence"].map(list).tolist() == rows["_parsed_sequence"]
 
 
