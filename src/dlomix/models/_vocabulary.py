@@ -123,6 +123,23 @@ def _create_expanded_embedding_weights(
     return new_weights
 
 
+def _as_numpy(values):
+    """A metric's result as NumPy, whatever kind of tensor it returned.
+
+    ``dlomix.losses`` is ``keras.ops`` code, and on PyTorch ``keras.ops`` returns its
+    result on Keras' default device, which on a Mac is the GPU (MPS). Such a tensor
+    cannot go to NumPy directly, so it is converted through Keras rather than with
+    ``np.asarray``. Anything that is already NumPy or plain Python is left to NumPy,
+    because a user's ``eval_metric`` need not return a tensor at all.
+    """
+    if isinstance(values, (np.ndarray, np.generic, list, tuple, float, int)):
+        return np.asarray(values)
+
+    import keras
+
+    return np.asarray(keras.ops.convert_to_numpy(values))
+
+
 def _find_best_fit_tokens_for_new_tokens(
     new_hf_data,
     alphabet_old,
@@ -233,7 +250,7 @@ def _find_best_fit_tokens_for_new_tokens(
                 **search_dataset_kwargs,
             )
         per_spectrum = [
-            1 - np.asarray(eval_metric(labels, predictions))
+            1 - _as_numpy(eval_metric(labels, predictions))
             for labels, predictions in predict(data)
         ]
         return float(np.median(np.concatenate([s.reshape(-1) for s in per_spectrum])))

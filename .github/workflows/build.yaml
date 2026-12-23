@@ -114,11 +114,14 @@ jobs:
       - name: Test the shared and torch-native code paths
         env:
           DLOMIX_BACKEND: pytorch
-        # The fine-tuning pipeline and the model utilities are excluded: they are
-        # TensorFlow-only today, and are covered by the job above.
+        # test_model_utils.py and test_finetune_pipeline.py are excluded: they test
+        # the TensorFlow entry points (load_and_adapt_pretrained_model,
+        # download_remote_model_weights, setup()), which stay TensorFlow-only. The
+        # PyTorch vocabulary expansion and fine-tuning are in the _torch files below.
         run: |
           python -m pytest \
             tests/test_torch_models.py \
+            tests/test_model_utils_torch.py \
             tests/test_layers_torch.py \
             tests/test_eval.py \
             tests/test_losses.py \
