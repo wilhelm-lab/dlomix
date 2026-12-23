@@ -4,7 +4,7 @@
 [![Build](https://github.com/wilhelm-lab/dlomix/actions/workflows/build.yaml/badge.svg)](https://github.com/wilhelm-lab/dlomix/actions/workflows/build.yaml)
 [![PyPI](https://github.com/wilhelm-lab/dlomix/actions/workflows/pypi.yaml/badge.svg)](https://github.com/wilhelm-lab/dlomix/actions/workflows/pypi.yaml)
 
-**DLOmix** is a Python framework for Deep Learning in Proteomics. DLOmix provides multi-backend support for both **TensorFlow/Keras** and **PyTorch**, allowing researchers to choose their preferred deep learning framework. The models, datasets, losses, metrics, the cyclic learning rate schedule and the inference pipeline are available on both backends under the same names; fine-tuning a pretrained model (`FineTunePipeline` and the vocabulary expansion) is TensorFlow-only for now. The dataset module is built upon HuggingFace `datasets` and can provide both TensorFlow and PyTorch tensors.
+**DLOmix** is a Python framework for Deep Learning in Proteomics. DLOmix provides multi-backend support for both **TensorFlow/Keras** and **PyTorch**, allowing researchers to choose their preferred deep learning framework. The models, datasets, losses, metrics, the cyclic learning rate schedule, the inference pipeline and fine-tuning a pretrained model (`FineTunePipeline` and the vocabulary expansion) are available on both backends under the same names; fine-tuning on PyTorch is new in 0.4.3 and experimental, and its `setup()` entry point (a Parquet file plus a `model.keras` path) is TensorFlow-only. The dataset module is built upon HuggingFace `datasets` and can provide both TensorFlow and PyTorch tensors.
 
 **Note:** Multi-backend support was introduced in `dlomix==0.2`. Earlier versions supported TensorFlow/Keras only.
 
@@ -126,7 +126,7 @@ DLOmix uses the same names on both backends; where a feature exists on only one,
    - PyTorch: based on `torch.nn.Module`
 -  `pipelines`: high-level pipelines
    - `InferencePipeline`: both backends
-   - `FineTunePipeline`: TensorFlow only for now
+   - `FineTunePipeline`: both backends (PyTorch since 0.4.3, experimental; `setup()` is TensorFlow-only, see its module documentation)
 -  `reports`: classes for generating reports (backend-agnostic)
 -  `constants.py`: constants and configuration values
 
