@@ -529,6 +529,27 @@ class TestCallbacksInFinetune:
             rtol=1e-5,
         )
 
+    def test_a_metric_that_returns_one_value_per_batch_is_weighted_by_it(
+        self, new_token_pipeline
+    ):
+        """A metric need not return one value per spectrum: a single value is
+        weighted by the batch, so both forms give the same epoch value."""
+
+        def per_spectrum(labels, predictions):
+            return masked_spectral_distance(labels, predictions)
+
+        def per_batch(labels, predictions):
+            return masked_spectral_distance(labels, predictions).mean()
+
+        history = new_token_pipeline.finetune(
+            metrics=[per_spectrum, per_batch], keep_starting_model=False
+        )
+
+        # the validation split is one batch here, so the two agree exactly
+        np.testing.assert_allclose(
+            history.history["per_batch"], history.history["per_spectrum"], rtol=1e-6
+        )
+
     def test_an_unknown_callback_raises(self, new_token_pipeline):
         with pytest.raises(TypeError, match="on_epoch_end"):
             new_token_pipeline.finetune(callbacks=[object()])

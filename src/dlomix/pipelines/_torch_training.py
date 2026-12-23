@@ -245,14 +245,18 @@ def _evaluate(model, loader, loss_fn, metrics, input_columns, label_column, devi
     return total / count, {name: value / count for name, value in metric_totals.items()}
 
 
-def _sum_over_samples(values, n_samples):
-    """A metric's result summed, whether it is one value per sample or one value."""
-    import keras
+def _sum_over_samples(values, n_samples: int) -> float:
+    """A metric's result summed, whether it is one value per sample or one value.
 
-    total = keras.ops.sum(keras.ops.convert_to_tensor(values))
-    total = float(keras.ops.convert_to_numpy(total))
-    # one value for the batch: weight it by the batch, as the per-sample case is
-    return total if keras.ops.size(values) > 1 else total * n_samples
+    ``torch.as_tensor`` rather than NumPy: a metric written with ``keras.ops``
+    returns its result on Keras' default device, which on a Mac is the GPU, and such
+    a tensor cannot go to NumPy directly.
+    """
+    result = torch.as_tensor(values).detach()
+    total = float(result.sum().cpu())
+    # one value for the whole batch: weight it by the batch, as a per-sample result
+    # is weighted by being summed
+    return total if result.numel() > 1 else total * n_samples
 
 
 def _metric_name(metric) -> str:
