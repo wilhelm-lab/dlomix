@@ -15,7 +15,11 @@ import pytest
 import torch
 from datasets import Dataset
 
-from dlomix.callbacks import CyclicLR, EarlyStopping
+# the backend-specific modules, not the dlomix.callbacks / dlomix.models packages:
+# those branch on the backend, and the TensorFlow job collects this file too (it
+# runs all of tests/), where the import would fail before pytestmark can skip it
+from dlomix.callbacks.cyclic_lr_torch import CyclicLR
+from dlomix.callbacks.early_stopping_torch import EarlyStopping
 from dlomix.data import (
     FragmentIonIntensityDataset,
     PeptidePreprocessor,
@@ -23,7 +27,7 @@ from dlomix.data import (
     find_new_tokens,
 )
 from dlomix.losses import masked_spectral_distance
-from dlomix.models import adapt_pretrained_model
+from dlomix.models.model_utils_torch import adapt_pretrained_model
 from dlomix.models.prosit_torch import PrositIntensityPredictor
 from dlomix.pipelines import InferencePipeline
 from dlomix.pipelines.finetune import FineTunePipeline
