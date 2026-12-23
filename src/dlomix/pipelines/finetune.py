@@ -42,6 +42,20 @@ Typical usage::
     )
     model = adapt_pretrained_model(base.model, alphabet, initialization_strategy="mean")
     pipeline = FineTunePipeline.from_dataset_and_model(dataset, model)
+
+Backends
+--------
+
+Options D and E, and ``finetune``, ``to_inference_pipeline`` and ``save``, work on
+both backends; on PyTorch they are **new in 0.4.3 and experimental**: tested for
+the Prosit intensity model.
+
+Options A, B and C — the constructor with a Parquet file and ``setup()`` — are
+TensorFlow-only. They take ``base_model_weights_filepath``, which names a single
+``model.keras`` file, while a PyTorch bundle is a directory; rather than give one
+public argument a different meaning per backend, each backend keeps its own entry
+point, and on PyTorch ``setup()`` raises :exc:`NotImplementedError` pointing to
+``from_pretrained``.
 """
 
 from __future__ import annotations
@@ -64,12 +78,14 @@ logger = logging.getLogger(__name__)
 
 _IS_TORCH = _BACKEND in PYTORCH_BACKEND
 
-# The pretrained-model helpers live in the TensorFlow-only ``models.model_utils``,
-# which imports TensorFlow at module level, so they are only imported on that
-# backend. Fine-tuning is TensorFlow-only for now: the methods that need these
-# helpers call ``_require_tensorflow`` first.
+# ``models.model_utils`` imports TensorFlow at module level, so on PyTorch the
+# expansion comes from ``models.model_utils_torch`` instead (both import the same
+# shared code). The two helpers that name a single ``model.keras`` file stay
+# TensorFlow-only, and so does ``setup()``, which takes such a path: the methods
+# that need them call ``_require_tensorflow`` first.
 if _IS_TORCH:
-    adapt_pretrained_model = None
+    from ..models import adapt_pretrained_model
+
     download_remote_model_weights = None
     load_and_adapt_pretrained_model = None
 else:
@@ -82,12 +98,12 @@ else:
 TRAINABLE_MODES = ("all", "embedding", "new_tokens")
 
 
-def _require_tensorflow(operation: str) -> None:
+def _require_tensorflow(operation: str, instead: str = "") -> None:
     """Raise :exc:`NotImplementedError` for ``operation`` on the PyTorch backend."""
     if _IS_TORCH:
         raise NotImplementedError(
-            f"FineTunePipeline.{operation}() currently supports TensorFlow only. "
-            "Set DLOMIX_BACKEND=tensorflow before importing dlomix."
+            f"FineTunePipeline.{operation}() supports TensorFlow only. "
+            f"{instead}Set DLOMIX_BACKEND=tensorflow before importing dlomix to use it."
         )
 
 
@@ -410,7 +426,6 @@ class FineTunePipeline:
 
         Attributes set: ``dataset``, ``model``, ``new_tokens``, ``best_fit_info``.
         """
-        _require_tensorflow("from_pretrained")
         from .predictor import InferencePipeline
 
         is_repo_id = isinstance(base, (str, Path)) and not Path(base).exists()
@@ -517,7 +532,14 @@ class FineTunePipeline:
             history = FineTunePipeline(...).setup().finetune()
         """
         # fail before the (potentially slow) dataset preparation
-        _require_tensorflow("setup")
+        _require_tensorflow(
+            "setup",
+            # base_model_weights_filepath names a single model.keras file, while a
+            # PyTorch bundle is a directory, so this entry point is not ported:
+            # each backend uses its own (0.4.3).
+            "On PyTorch, start from a saved bundle or a Hub repo id with "
+            "FineTunePipeline.from_pretrained(base, data). ",
+        )
         logger.info("Setting up FineTunePipeline …")
         self._prepare_dataset()
         self._resolve_vocab()
@@ -623,14 +645,27 @@ class FineTunePipeline:
         ----------
         loss_fn:
             A compiled Keras loss function or callable.  Defaults to
-            :func:`masked_spectral_distance`.
+            :func:`masked_spectral_distance`.  On PyTorch it is called as
+            ``loss_fn(labels, predictions)``, Keras' argument order, and may return
+            one value per spectrum, one value for the whole batch or one per ion:
+            the epoch's reported loss is the batch-weighted mean either way, the
+            number ``model.fit`` reports on TensorFlow.
         metrics:
-            List of Keras metrics to track during training.
+            List of Keras metrics to track during training.  On PyTorch, callables
+            scored on the validation data per epoch, stored in the history under
+            their ``__name__``.
         callbacks:
             List of Keras callbacks (e.g. ``EarlyStopping``, ``ModelCheckpoint``).
+            On PyTorch, objects from :mod:`dlomix.callbacks`
+            (:class:`~dlomix.callbacks.CyclicLR`,
+            :class:`~dlomix.callbacks.EarlyStopping`) or any object with an
+            ``on_epoch_end(epoch, logs)`` method, which is called with the epoch's
+            ``{"loss", "val_loss", "learning_rate"}`` and its metrics.
         optimizer:
             A Keras optimiser instance.  Defaults to ``Adam`` with the
-            pipeline's ``learning_rate``.
+            pipeline's ``learning_rate``.  On PyTorch a ``torch.optim.Optimizer``
+            over the model's parameters, defaulting to ``Adam`` with Keras'
+            epsilon (1e-7), so both backends start from the same settings.
         trainable:
             Which weights train; defaults to the pipeline's ``trainable``.
 
@@ -656,8 +691,9 @@ class FineTunePipeline:
         Returns
         -------
         keras.callbacks.History
-            The Keras training history object returned by ``model.fit``. With
-            ``keep_starting_model`` it also has ``starting_val_loss`` and
+            The Keras training history object returned by ``model.fit``, or on
+            PyTorch an object with the same ``history`` dict and ``epoch`` list.
+            With ``keep_starting_model`` it also has ``starting_val_loss`` and
             ``kept_model``: ``"starting"`` if the starting weights were restored,
             else ``"trained"``.
 
@@ -667,7 +703,15 @@ class FineTunePipeline:
             If :meth:`setup` has not been called yet.
         """
         self._require_setup()
-        _require_tensorflow("finetune")
+        if _IS_TORCH:
+            return self._finetune_torch(
+                loss_fn=loss_fn,
+                metrics=metrics,
+                callbacks=callbacks,
+                optimizer=optimizer,
+                trainable=trainable,
+                keep_starting_model=keep_starting_model,
+            )
 
         import tensorflow as tf
 
@@ -730,12 +774,96 @@ class FineTunePipeline:
         logger.info("Fine-tuning complete.")
         return history
 
+    def _finetune_torch(
+        self,
+        loss_fn,
+        metrics,
+        callbacks,
+        optimizer,
+        trainable,
+        keep_starting_model,
+    ):
+        """:meth:`finetune` on the PyTorch backend.
+
+        New in 0.4.3 and experimental: tested for the Prosit intensity model. The
+        TensorFlow path above is unchanged; the kept-model rule is the same rule,
+        asked of this backend's own evaluation.
+        """
+        import copy
+
+        from ._torch_training import History, train, validation_loss
+
+        resolved_loss = loss_fn or masked_spectral_distance
+
+        logger.info(
+            "Starting fine-tuning: epochs=%d, lr=%g, loss=%s",
+            self.epochs,
+            self.learning_rate,
+            getattr(resolved_loss, "__name__", repr(resolved_loss)),
+        )
+
+        with self._trainable_weights(trainable or self.trainable) as after_step:
+            if keep_starting_model:
+                starting_weights = copy.deepcopy(self.model.state_dict())
+                starting_val_loss = validation_loss(
+                    self.model, self.dataset, resolved_loss
+                )
+
+            history = History(
+                train(
+                    self.model,
+                    self.dataset,
+                    loss_fn=resolved_loss,
+                    epochs=self.epochs,
+                    optimizer=optimizer,
+                    learning_rate=self.learning_rate,
+                    callbacks=callbacks or [],
+                    metrics=metrics or [],
+                    after_step=after_step,
+                )
+            )
+
+            if keep_starting_model:
+                # the model as training returned it: the last epoch, or the one a
+                # callback restored, which need not be the lowest in the history
+                returned_val_loss = validation_loss(
+                    self.model, self.dataset, resolved_loss
+                )
+
+        if keep_starting_model:
+            history.starting_val_loss = starting_val_loss
+            # Asked as "did it improve", never as ">=": a NaN loss compares False
+            # against everything, so a diverged model must fail this test, and it
+            # would pass the negated one.
+            trained_model_is_better = returned_val_loss < starting_val_loss
+            history.kept_model = "trained" if trained_model_is_better else "starting"
+
+            if not trained_model_is_better:
+                self.model.load_state_dict(starting_weights)
+                logger.warning(
+                    "The trained model's validation loss (%.6f) is not lower than the "
+                    "starting model's (%.6f): the starting weights were restored.",
+                    returned_val_loss,
+                    starting_val_loss,
+                )
+
+        logger.info("Fine-tuning complete.")
+        return history
+
     def _trainable_weights(self, trainable: str):
-        """Context in which only the weights of the ``trainable`` mode can train."""
+        """Context in which only the weights of the ``trainable`` mode can train.
+
+        It yields what the PyTorch loop must call after every optimizer step to keep
+        the mode (the row restore of ``"new_tokens"``), and None where there is
+        nothing to do — on TensorFlow always, where a Keras constraint does it.
+        """
         if _validated_trainable(trainable) == "all":
             return contextlib.nullcontext()
 
-        from ..models.model_utils import embedding_only_training
+        if _IS_TORCH:
+            from ._torch_training import embedding_only_training
+        else:
+            from ..models.model_utils import embedding_only_training
 
         rows = None
         if trainable == "new_tokens":
@@ -752,6 +880,10 @@ class FineTunePipeline:
                 )
             old_vocab = self.old_model_vocab
             if old_vocab is None:
+                # Only reachable from the constructor path, whose
+                # base_model_weights_filepath names a .keras file: that path is
+                # TensorFlow-only (setup()), so this never runs on PyTorch, where
+                # from_pretrained has already recorded new_tokens.
                 import tensorflow as tf
 
                 from ..models.model_utils import get_alphabet_from_model
@@ -781,6 +913,9 @@ class FineTunePipeline:
             when omitted.  Keras 3 only writes to a path ending in ``.keras``
             (or ``.h5``), so a ``.keras`` suffix is appended when the path has
             neither; the returned value reflects the file actually written.
+            On PyTorch the model is written into ``path`` as a directory
+            (``model_config.json`` + ``model.safetensors``, which load without
+            pickle), and no suffix is appended.
         overwrite:
             If False (default) raise :exc:`FileExistsError` when ``path``
             already exists, matching the behaviour of
@@ -792,14 +927,21 @@ class FineTunePipeline:
             The path the model was saved to.
         """
         self._require_setup()
-        _require_tensorflow("save")
-        destination = _ensure_keras_extension(path or self.output_model_path)
+        destination = path or self.output_model_path
+        if not _IS_TORCH:
+            destination = _ensure_keras_extension(destination)
         if Path(destination).exists() and not overwrite:
             raise FileExistsError(
                 f"'{destination}' already exists. Set overwrite=True to replace it."
             )
         logger.info("Saving model to '%s' …", destination)
-        self.model.save(destination)
+        if _IS_TORCH:
+            from ..models.serialization_torch import save_torch_model
+
+            Path(destination).mkdir(parents=True, exist_ok=True)
+            save_torch_model(self.model, destination)
+        else:
+            self.model.save(destination)
         return destination
 
     # ------------------------------------------------------------------

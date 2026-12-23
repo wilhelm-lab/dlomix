@@ -158,3 +158,149 @@ def test_the_public_name_is_the_same_line_on_the_torch_backend():
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+# ---------------------------------------------------------------- EarlyStopping
+#
+# PyTorch has no early stopping of its own, so dlomix.callbacks.EarlyStopping
+# restates keras.callbacks.EarlyStopping. These tests assert against
+# tests/early_stopping_reference.py, and test_callbacks.py asserts the Keras class
+# against the same function in the TensorFlow job, so neither is checked against
+# the other's code.
+
+from dlomix.callbacks.early_stopping_torch import EarlyStopping  # noqa: E402
+from tests.early_stopping_reference import keras_early_stopping  # noqa: E402
+
+
+def run_early_stopping(values, **settings):
+    """Feed ``values`` to the callback as the loop does, one epoch at a time."""
+    stopping = EarlyStopping(**settings)
+    stopping.on_train_begin()
+    for epoch, value in enumerate(values):
+        stopping.on_epoch_end(epoch, {"val_loss": value, "loss": value})
+        if stopping.stop_training:
+            break
+    return stopping
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [1.0, 0.9, 0.8, 0.7],  # improving throughout
+        [1.0, 1.1, 1.2, 1.3],  # worse throughout
+        [1.0, 0.9, 0.95, 0.94, 0.8, 0.81, 0.82],  # a plateau, then better
+        [1.0, 1.0, 1.0],  # flat: no improvement by the rule
+        [0.5, 0.49999, 0.4],  # an improvement smaller than a min_delta
+    ],
+)
+@pytest.mark.parametrize("patience", [0, 1, 2])
+@pytest.mark.parametrize("min_delta", [0.0, 1e-3])
+def test_stops_where_the_keras_rule_stops(values, patience, min_delta):
+    stopping = run_early_stopping(
+        values, patience=patience, min_delta=min_delta, monitor="val_loss"
+    )
+
+    expected = keras_early_stopping(values, min_delta=min_delta, patience=patience)
+    assert (stopping.stopped_epoch, stopping.best, stopping.best_epoch) == expected
+
+
+def test_the_first_epoch_never_stops_training():
+    # patience 0 and an epoch that does not improve on itself: Keras' epoch > 0
+    stopping = run_early_stopping([1.0], patience=0)
+
+    assert stopping.stopped_epoch is None
+    assert (stopping.best, stopping.best_epoch) == (1.0, 0)
+
+
+def test_a_nan_epoch_is_not_an_improvement():
+    # NaN compares False against everything: a diverged epoch must not become best
+    stopping = run_early_stopping([1.0, float("nan"), float("nan")], patience=1)
+
+    assert (stopping.best, stopping.best_epoch) == (1.0, 0)
+    # patience 1: the first NaN epoch uses it up
+    assert stopping.stopped_epoch == 1
+
+
+def test_restores_the_best_epochs_weights_at_the_end():
+    model = torch.nn.Linear(2, 2)
+    chosen = {}
+
+    stopping = EarlyStopping(patience=10, restore_best_weights=True)
+    stopping.set_model(model)
+    stopping.on_train_begin()
+    for epoch, value in enumerate([1.0, 0.5, 2.0]):
+        with torch.no_grad():  # the epoch's weights, by the epoch
+            model.weight.fill_(float(epoch))
+        stopping.on_epoch_end(epoch, {"val_loss": value})
+        chosen[epoch] = model.weight.detach().clone()
+    stopping.on_train_end()
+
+    assert stopping.best_epoch == 1
+    assert torch.equal(model.weight, chosen[1])
+
+
+def test_restores_even_when_training_was_not_stopped_early():
+    """Keras' restore_best_weights restores whether training stopped early or ran
+    out of epochs; dlomix pins that for both backends (verified for Keras 3.0.0
+    and 3.12)."""
+    model = torch.nn.Linear(2, 2)
+    stopping = EarlyStopping(patience=100, restore_best_weights=True)
+    stopping.set_model(model)
+    stopping.on_train_begin()
+
+    for epoch, value in enumerate([1.0, 0.5, 0.6]):
+        with torch.no_grad():
+            model.weight.fill_(float(epoch))
+        stopping.on_epoch_end(epoch, {"val_loss": value})
+    stopping.on_train_end()
+
+    assert stopping.stopped_epoch is None  # it ran to the end
+    assert stopping.best_epoch == 1
+    assert torch.all(model.weight == 1.0)
+
+
+def test_without_restore_best_weights_the_last_epochs_weights_stay():
+    model = torch.nn.Linear(2, 2)
+    stopping = EarlyStopping(patience=100)
+    stopping.set_model(model)
+    stopping.on_train_begin()
+
+    for epoch, value in enumerate([1.0, 0.5, 0.6]):
+        with torch.no_grad():
+            model.weight.fill_(float(epoch))
+        stopping.on_epoch_end(epoch, {"val_loss": value})
+    stopping.on_train_end()
+
+    assert torch.all(model.weight == 2.0)
+
+
+def test_a_missing_monitor_is_warned_about_and_ignored(caplog):
+    import logging
+
+    stopping = EarlyStopping(monitor="val_spectral_angle", patience=0)
+    stopping.on_train_begin()
+    with caplog.at_level(logging.WARNING, logger="dlomix.callbacks"):
+        stopping.on_epoch_end(0, {"val_loss": 1.0})
+        stopping.on_epoch_end(1, {"val_loss": 2.0})
+
+    assert stopping.stopped_epoch is None
+    assert stopping.best is None
+    assert any("val_spectral_angle" in r.getMessage() for r in caplog.records)
+
+
+def test_restore_best_weights_without_a_model_says_so():
+    stopping = EarlyStopping(restore_best_weights=True)
+    stopping.on_train_begin()
+
+    with pytest.raises(RuntimeError, match="set_model"):
+        stopping.on_epoch_end(0, {"val_loss": 1.0})
+
+
+def test_the_public_name_is_on_the_torch_backend():
+    result = subprocess.run(
+        [sys.executable, "-c", "from dlomix.callbacks import EarlyStopping"],
+        env={**os.environ, "DLOMIX_BACKEND": "pytorch"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

@@ -345,25 +345,18 @@ def ready_pipeline(
 
 
 class TestBackendGuard:
-    def test_finetune_raises_on_torch_backend(self):
-        # The guard fires before any training work — no real dataset/model needed.
-        p = FineTunePipeline(finetune_dataset_path="x", base_model_name="m")
-        p.model = object()
-        p.dataset = object()
-        with patch("dlomix.pipelines.finetune._IS_TORCH", True):
-            with pytest.raises(NotImplementedError, match="TensorFlow"):
-                p.finetune()
+    """What is TensorFlow-only since 0.4.3: only ``setup()`` and the two helpers
+    that name a single ``model.keras`` file. ``from_pretrained``, ``finetune`` and
+    ``save`` work on both backends (tests/test_finetune_pipeline_torch.py)."""
 
-    def test_setup_and_save_raise_on_torch_backend(self):
+    def test_setup_raises_on_torch_backend_and_points_to_from_pretrained(self):
         p = FineTunePipeline(finetune_dataset_path="x", base_model_name="m")
         with patch("dlomix.pipelines.finetune._IS_TORCH", True):
             # setup() fails before touching the (non-existent) dataset path
-            with pytest.raises(NotImplementedError, match=r"setup\(\).*TensorFlow"):
+            with pytest.raises(
+                NotImplementedError, match=r"setup\(\).*from_pretrained"
+            ):
                 p.setup()
-            p.model = object()
-            p.dataset = object()
-            with pytest.raises(NotImplementedError, match=r"save\(\).*TensorFlow"):
-                p.save()
 
     def test_pipelines_import_on_torch_backend(self):
         # The backend is fixed at import time, so check it in a fresh interpreter.

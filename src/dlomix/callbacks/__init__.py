@@ -9,5 +9,9 @@ if _BACKEND in TENSORFLOW_BACKEND:
 
 elif _BACKEND in PYTORCH_BACKEND:
     from .cyclic_lr_torch import CyclicLR
+    from .early_stopping_torch import EarlyStopping
 
     __all__.append("CyclicLR")
+    # PyTorch only: on TensorFlow this is keras.callbacks.EarlyStopping, which
+    # model.fit already accepts
+    __all__.append("EarlyStopping")
