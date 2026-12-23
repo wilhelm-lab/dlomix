@@ -734,7 +734,10 @@ def test_best_fit_builds_its_datasets_in_one_process(best_fit_model_path, monkey
 # cannot import this module, which imports TensorFlow). These are the rows the
 # expansion produced before that move, on the seeded model below: they are what
 # makes the move a move and not a rewrite. Produced with the released 0.4.2
-# (commit a42f364), whose expansion code is 0.4.1's plus the "unmodified" branch.
+# (commit a42f364), whose expansion code is 0.4.1's plus the "unmodified" branch,
+# on macOS/arm64. The embedding rows are reproducible anywhere -- NumPy, and rows
+# copied from the pretrained embedding -- but the best-fit scores below are model
+# predictions and vary in their last digits per platform; see the test.
 
 SPLIT_OLD_VOCAB = {"-": 0, "X": 1, "A": 2, "C": 3, "D": 4, "E": 5, "F": 6}
 SPLIT_NEW_TOKEN = "M[UNIMOD:1]"
@@ -968,6 +971,13 @@ class TestRowsAreUnchangedBySplit:
         )
         info = fit_info[SPLIT_NEW_TOKEN]
         assert info["old_token"] == BEST_FIT_TOKEN_BEFORE_THE_SPLIT
+        # The rows above are pinned exactly: they are built by NumPy, or copied from
+        # the pretrained embedding. These scores are not, because they come from the
+        # model's predictions, which differ in the last few digits between platforms
+        # (observed: 7e-6 between macOS/arm64 and the Linux CI). They are compared
+        # loosely, to catch a changed metric rather than a changed float path; the
+        # token the search picks leads the next candidate by ~0.015, so a platform
+        # cannot flip it.
         assert info["scores"] == pytest.approx(
-            BEST_FIT_SCORES_BEFORE_THE_SPLIT, abs=1e-6
+            BEST_FIT_SCORES_BEFORE_THE_SPLIT, abs=1e-4
         )
