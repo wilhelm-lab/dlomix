@@ -122,6 +122,7 @@ jobs:
           python -m pytest \
             tests/test_torch_models.py \
             tests/test_model_utils_torch.py \
+            tests/test_finetune_pipeline_torch.py \
             tests/test_layers_torch.py \
             tests/test_eval.py \
             tests/test_losses.py \

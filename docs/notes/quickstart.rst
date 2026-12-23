@@ -87,7 +87,7 @@ backends; how they are applied differs, because PyTorch has no callbacks:
 Fine-tuning a published model on new modifications
 ==================================================
 
-``FineTunePipeline.from_pretrained`` (TensorFlow backend) takes a saved or published
+``FineTunePipeline.from_pretrained`` takes a saved or published
 inference bundle and Hugging Face data. It builds the dataset with the bundle's
 preprocessing settings, finds the tokens that are new to the model and adds them to
 its vocabulary:
@@ -114,6 +114,16 @@ embeddings), ``"unmodified"`` (the embedding of each new token's unmodified resi
 terminus, so the untrained model predicts what the base model predicts with every new
 token read as its unmodified token) or ``"best-fit"`` (the pretrained token whose
 substitution predicts the new token's spectra best).
+
+On the PyTorch backend this is **new in 0.4.3 and experimental**: it is tested for the
+Prosit intensity model. ``finetune`` runs a plain training loop there, with
+``torch.optim.Adam`` (Keras' epsilon) by default and the callbacks of
+``dlomix.callbacks`` (:class:`~dlomix.callbacks.CyclicLR`,
+:class:`~dlomix.callbacks.EarlyStopping`); ``save`` writes the model as a directory
+(``model_config.json`` + ``model.safetensors``). The other entry point, the constructor
+with a Parquet file and ``setup()``, stays TensorFlow-only: its
+``base_model_weights_filepath`` names a single ``model.keras`` file, while a PyTorch
+bundle is a directory, so each backend keeps the entry point native to it.
 
 Every step is public and can be done by hand instead: ``find_new_tokens`` and
 ``extend_alphabet`` (``dlomix.data``), ``adapt_pretrained_model`` (``dlomix.models``)

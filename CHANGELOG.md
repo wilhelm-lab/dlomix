@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.3] - Unreleased
 
+### Added
+- **Fine-tuning on PyTorch, experimental.** `FineTunePipeline.from_pretrained`,
+  `finetune`, `to_inference_pipeline` and `save` now work on the PyTorch backend, with
+  the signatures and the return values they have on TensorFlow. New in 0.4.3 on the
+  PyTorch backend, experimental: tested for the Prosit intensity model. It brings
+  - `adapt_pretrained_model` for PyTorch models (`dlomix.models`): the vocabulary
+    expansion with all four initialization strategies (`"random"`, `"mean"`,
+    `"unmodified"`, `"best-fit"`). The rows come from the same NumPy code as on
+    TensorFlow, so `"random"` with one seed, `"mean"` and `"unmodified"` produce the
+    same embeddings on both backends, and the best-fit search picks from the same
+    spectra. The adapted model keeps every pretrained tensor but the embedding, is on
+    the pretrained model's device and in `eval()` mode.
+  - the three `trainable` modes (`"all"`, `"embedding"`, `"new_tokens"`). As on
+    TensorFlow, `"new_tokens"` leaves every other weight and every other embedding row
+    exactly as it was, so predictions for peptides without the new tokens do not
+    change; on PyTorch the rows are put back after every optimizer step, which holds
+    for any optimizer, weight decay and momentum included.
+  - the rule that the starting model is kept when the model training returns is not
+    better than it on the validation data (the `keep_starting_model` rule of 0.4.2),
+    with the same `starting_val_loss` and `kept_model` on the returned history.
+  - a plain training loop (private): `torch.optim.Adam` with Keras' epsilon (1e-7) by
+    default, the spectrum-weighted mean loss per epoch as Keras reports it, and no new
+    dependency. "Training: user-written training loop" therefore still describes the
+    public PyTorch story.
+  - `save` writes the model as a directory (`model_config.json` +
+    `model.safetensors`, which load without pickle), with the `FileExistsError` rule
+    of the TensorFlow path and no suffix appended.
+- **`EarlyStopping` for PyTorch** (`dlomix.callbacks`), with the argument names,
+  defaults and rule of `keras.callbacks.EarlyStopping`: an epoch improves when it
+  beats the best by more than `min_delta`, the first epoch never stops training, and
+  `restore_best_weights` restores the best epoch whether training stopped early or ran
+  out of epochs. It exposes `best` and `best_epoch`. PyTorch has none of its own, so
+  unlike `CyclicLR` this is a restatement; both it and the Keras class are tested
+  against one restatement of the rule (`tests/early_stopping_reference.py`), as the
+  two cyclic schedules are. A lower value is better, as for a loss: there is no `mode`
+  argument.
+
+### Changed
+- **`FineTunePipeline.setup()` stays TensorFlow-only**, and on PyTorch raises
+  `NotImplementedError` pointing to `from_pretrained`. Its
+  `base_model_weights_filepath` names a single `model.keras` file, while a PyTorch
+  bundle is a directory; rather than give one public argument a different meaning per
+  backend, each backend keeps the entry point native to it. `load_and_adapt_pretrained_model`
+  and `download_remote_model_weights`, which take such a path, stay TensorFlow-only for
+  the same reason.
+- The backend-neutral part of the vocabulary expansion moved, unchanged, from
+  `models/model_utils.py` (which imports TensorFlow) into the new private
+  `models/_vocabulary.py`, so that both backends run one implementation. No public name
+  moved, and the TensorFlow rows and best-fit scores are unchanged, which a golden test
+  pins against the released 0.4.2.
+
 ## [0.4.2] - 2026-12-23
 
 ### Added
