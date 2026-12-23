@@ -118,9 +118,8 @@ substitution predicts the new token's spectra best).
 On the PyTorch backend this is **new in 0.4.3 and experimental**: it is tested for the
 Prosit intensity model. ``finetune`` runs a plain training loop there, with
 ``torch.optim.Adam`` (Keras' epsilon) by default and the callbacks of
-``dlomix.callbacks`` (:class:`~dlomix.callbacks.CyclicLR`,
-:class:`~dlomix.callbacks.EarlyStopping`); ``save`` writes the model as a directory
-(``model_config.json`` + ``model.safetensors``). The other entry point, the constructor
+``dlomix.callbacks`` (``CyclicLR``, ``EarlyStopping``); ``save`` writes the model as a
+directory (``model_config.json`` + ``model.safetensors``). The other entry point, the constructor
 with a Parquet file and ``setup()``, stays TensorFlow-only: its
 ``base_model_weights_filepath`` names a single ``model.keras`` file, while a PyTorch
 bundle is a directory, so each backend keeps the entry point native to it.
