@@ -705,7 +705,7 @@ def test_best_fit_builds_its_datasets_in_one_process(best_fit_model_path, monkey
             built_with.append(self._num_proc)
 
     monkeypatch.setattr(
-        "dlomix.models.model_utils.FragmentIonIntensityDataset", RecordingDataset
+        "dlomix.models._vocabulary.FragmentIonIntensityDataset", RecordingDataset
     )
 
     _, _, fit_info = _best_fit(
@@ -724,3 +724,250 @@ def test_best_fit_builds_its_datasets_in_one_process(best_fit_model_path, monkey
         without["M[UNIMOD:1]"]["scores"], abs=1e-6
     )
     assert fit_info["M[UNIMOD:1]"]["old_token"] == without["M[UNIMOD:1]"]["old_token"]
+
+
+# ------------------- the rows the code produced before the split ---------------
+#
+# dlomix 0.4.3 moved the construction of the expanded embedding matrix and the
+# best-fit search, unchanged, out of this module into the backend-neutral
+# ``models._vocabulary``, so that the PyTorch backend runs the same code (it
+# cannot import this module, which imports TensorFlow). These are the rows the
+# expansion produced before that move, on the seeded model below: they are what
+# makes the move a move and not a rewrite. Produced with the released 0.4.2
+# (commit a42f364), whose expansion code is 0.4.1's plus the "unmodified" branch.
+
+SPLIT_OLD_VOCAB = {"-": 0, "X": 1, "A": 2, "C": 3, "D": 4, "E": 5, "F": 6}
+SPLIT_NEW_TOKEN = "M[UNIMOD:1]"
+SPLIT_NEW_VOCAB = {**SPLIT_OLD_VOCAB, SPLIT_NEW_TOKEN: 7}
+SPLIT_FEATURES = ["collision_energy", "precursor_charge"]
+
+ROWS_BEFORE_THE_SPLIT = {
+    "random": [
+        [
+            0.001568436622619629,
+            -0.019093800336122513,
+            0.033890437334775925,
+            -0.0393398180603981,
+        ],
+        [
+            -0.010506987571716309,
+            -0.03132869303226471,
+            -9.298324584960938e-05,
+            0.048673201352357864,
+        ],
+        [
+            0.005425848066806793,
+            -0.006254255771636963,
+            0.028095338493585587,
+            0.00783555582165718,
+        ],
+        [
+            0.0009156838059425354,
+            -0.002765882760286331,
+            -0.0355384461581707,
+            0.014446768909692764,
+        ],
+        [
+            -0.0014856234192848206,
+            0.046637166291475296,
+            -0.029330743476748466,
+            -0.037111055105924606,
+        ],
+        [
+            0.023966345936059952,
+            0.0199580080807209,
+            0.0188160203397274,
+            0.03718394413590431,
+        ],
+        [
+            0.008339595049619675,
+            0.04726267233490944,
+            -0.025962388142943382,
+            -0.014167748391628265,
+        ],
+        [
+            0.1306939423084259,
+            -0.6414159536361694,
+            0.152091383934021,
+            -0.46594926714897156,
+        ],
+    ],
+    "mean": [
+        [
+            0.001568436622619629,
+            -0.019093800336122513,
+            0.033890437334775925,
+            -0.0393398180603981,
+        ],
+        [
+            -0.010506987571716309,
+            -0.03132869303226471,
+            -9.298324584960938e-05,
+            0.048673201352357864,
+        ],
+        [
+            0.005425848066806793,
+            -0.006254255771636963,
+            0.028095338493585587,
+            0.00783555582165718,
+        ],
+        [
+            0.0009156838059425354,
+            -0.002765882760286331,
+            -0.0355384461581707,
+            0.014446768909692764,
+        ],
+        [
+            -0.0014856234192848206,
+            0.046637166291475296,
+            -0.029330743476748466,
+            -0.037111055105924606,
+        ],
+        [
+            0.023966345936059952,
+            0.0199580080807209,
+            0.0188160203397274,
+            0.03718394413590431,
+        ],
+        [
+            0.008339595049619675,
+            0.04726267233490944,
+            -0.025962388142943382,
+            -0.014167748391628265,
+        ],
+        [
+            0.007432369980961084,
+            0.02096754126250744,
+            -0.008784043602645397,
+            0.0016374930273741484,
+        ],
+    ],
+    "best-fit": [
+        [
+            0.001568436622619629,
+            -0.019093800336122513,
+            0.033890437334775925,
+            -0.0393398180603981,
+        ],
+        [
+            -0.010506987571716309,
+            -0.03132869303226471,
+            -9.298324584960938e-05,
+            0.048673201352357864,
+        ],
+        [
+            0.005425848066806793,
+            -0.006254255771636963,
+            0.028095338493585587,
+            0.00783555582165718,
+        ],
+        [
+            0.0009156838059425354,
+            -0.002765882760286331,
+            -0.0355384461581707,
+            0.014446768909692764,
+        ],
+        [
+            -0.0014856234192848206,
+            0.046637166291475296,
+            -0.029330743476748466,
+            -0.037111055105924606,
+        ],
+        [
+            0.023966345936059952,
+            0.0199580080807209,
+            0.0188160203397274,
+            0.03718394413590431,
+        ],
+        [
+            0.008339595049619675,
+            0.04726267233490944,
+            -0.025962388142943382,
+            -0.014167748391628265,
+        ],
+        [
+            0.0009156838059425354,
+            -0.002765882760286331,
+            -0.0355384461581707,
+            0.014446768909692764,
+        ],
+    ],
+}
+BEST_FIT_TOKEN_BEFORE_THE_SPLIT = "C"
+BEST_FIT_SCORES_BEFORE_THE_SPLIT = {
+    "A": 0.2737917900085449,
+    "C": 0.30156809091567993,
+    "D": 0.2765882611274719,
+    "E": 0.2868027687072754,
+    "F": 0.2723742723464966,
+}
+
+
+def _seeded_model_for_the_split():
+    tf.keras.utils.set_random_seed(0)
+    model = PrositIntensityPredictor(
+        embedding_output_dim=4,
+        seq_length=10,
+        alphabet=SPLIT_OLD_VOCAB,
+        dropout_rate=0.0,
+        recurrent_layers_sizes=(4, 8),
+        regressor_layer_size=8,
+        use_meta_data=True,
+        meta_data_keys=SPLIT_FEATURES,
+    )
+    model(DUMMY_INPUT)
+    return model
+
+
+class TestRowsAreUnchangedBySplit:
+    """The expansion produces the arrays it produced before ``_vocabulary``."""
+
+    @pytest.mark.parametrize("strategy", ["random", "mean"])
+    def test_rows_equal_the_released_ones(self, strategy):
+        adapted = adapt_pretrained_model(
+            _seeded_model_for_the_split(),
+            SPLIT_NEW_VOCAB,
+            old_alphabet=SPLIT_OLD_VOCAB,
+            initialization_strategy=strategy,
+            random_seed=42,
+        )
+
+        np.testing.assert_array_equal(
+            adapted.embedding.get_weights()[0], ROWS_BEFORE_THE_SPLIT[strategy]
+        )
+
+    def test_best_fit_rows_and_scores_equal_the_released_ones(self):
+        data = _spectra(
+            [
+                f"A{SPLIT_NEW_TOKEN}CDEF",
+                f"E{SPLIT_NEW_TOKEN}CDEF",
+                f"C{SPLIT_NEW_TOKEN}CAAF",
+            ]
+        )
+
+        adapted, fit_info = adapt_pretrained_model(
+            _seeded_model_for_the_split(),
+            SPLIT_NEW_VOCAB,
+            old_alphabet=SPLIT_OLD_VOCAB,
+            initialization_strategy="best-fit",
+            random_seed=42,
+            best_fit_kwargs={
+                "new_hf_data": data,
+                "sequence_column": "sequence",
+                "label_column": "label",
+                "return_fit_info": True,
+                "dataset_kwargs": {
+                    **BEST_FIT_DATASET_KWARGS,
+                    "model_features": SPLIT_FEATURES,
+                },
+            },
+        )
+
+        np.testing.assert_array_equal(
+            adapted.embedding.get_weights()[0], ROWS_BEFORE_THE_SPLIT["best-fit"]
+        )
+        info = fit_info[SPLIT_NEW_TOKEN]
+        assert info["old_token"] == BEST_FIT_TOKEN_BEFORE_THE_SPLIT
+        assert info["scores"] == pytest.approx(
+            BEST_FIT_SCORES_BEFORE_THE_SPLIT, abs=1e-6
+        )
