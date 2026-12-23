@@ -48,7 +48,10 @@ def train(
         split, handing out PyTorch tensors (``dataset_type="pt"``).
     loss_fn:
         Called as ``loss_fn(labels, predictions)``, Keras' argument order, and
-        reduced with ``mean()``; it may return one value per spectrum.
+        reduced with ``mean()`` to be minimized. It may return one value per
+        spectrum, one value for the whole batch (what a Keras ``Loss`` object
+        gives) or one per ion: the epoch's reported loss is the mean over every
+        axis weighted by the batch, as Keras reports it, either way.
     epochs:
         The most epochs to run; early stopping can end it sooner.
     optimizer:
@@ -136,7 +139,7 @@ def train(
                     with torch.no_grad():
                         after_step()
                 # the spectrum-weighted mean, as Keras reports the epoch's loss
-                total += float(losses.detach().sum())
+                total += _sum_over_samples(losses.detach(), len(labels))
                 count += len(labels)
 
             val_loss, val_metrics = _evaluate(
@@ -228,7 +231,7 @@ def _evaluate(model, loader, loss_fn, metrics, input_columns, label_column, devi
                 )
                 predictions = model(inputs)
                 losses = loss_fn(labels, predictions)
-                total += float(losses.sum())
+                total += _sum_over_samples(losses, len(labels))
                 count += len(labels)
                 for metric in metrics:
                     values = metric(labels, predictions)
@@ -246,17 +249,23 @@ def _evaluate(model, loader, loss_fn, metrics, input_columns, label_column, devi
 
 
 def _sum_over_samples(values, n_samples: int) -> float:
-    """A metric's result summed, whether it is one value per sample or one value.
+    """A batch's contribution to an epoch mean, whatever shape the callable returned.
+
+    Keras' own rule, so that an epoch's ``loss`` means the same on both backends: a
+    loss or metric is reduced to its mean over every axis, and that mean counts once
+    per sample of the batch. One value per spectrum, one value for the whole batch
+    (what a Keras ``Loss`` object's ``sum_over_batch_size`` reduction gives) and one
+    value per ion all come out the same, and the caller divides by the sample count.
+    For one value per spectrum this is ``sum()``, as the loop used to compute it.
 
     ``torch.as_tensor`` rather than NumPy: a metric written with ``keras.ops``
     returns its result on Keras' default device, which on a Mac is the GPU, and such
     a tensor cannot go to NumPy directly.
     """
     result = torch.as_tensor(values).detach()
-    total = float(result.sum().cpu())
-    # one value for the whole batch: weight it by the batch, as a per-sample result
-    # is weighted by being summed
-    return total if result.numel() > 1 else total * n_samples
+    if result.numel() == 0:
+        return 0.0
+    return float(result.mean().cpu()) * n_samples
 
 
 def _metric_name(metric) -> str:

@@ -559,6 +559,49 @@ class TestCallbacksInFinetune:
             new_token_pipeline.finetune(callbacks=[object()])
 
 
+# --------------------------------------------------------- what the loss may return
+
+
+@pytest.mark.parametrize("split", ["loss", "val_loss"])
+def test_a_batch_reduced_loss_reports_the_same_epoch_loss(split):
+    """A loss need not return one value per spectrum.
+
+    A Keras ``Loss`` object reduces with ``sum_over_batch_size`` and returns one
+    value for the whole batch; ``finetune``'s own documentation invites one. Such a
+    loss trains identically (the loop minimizes ``losses.mean()`` either way), so
+    the epoch's reported loss must come out the same as the per-spectrum form's.
+    Both splits here end in a short batch -- 15 training and 5 validation spectra
+    in batches of 4 -- which is what a sum divided by the spectrum count gets wrong
+    unevenly.
+    """
+    from dlomix.pipelines._torch_training import train
+
+    # one dataset for both runs: a second one would split train/val differently
+    dataset = small_dataset(
+        [f"A{NEW_TOKEN}{rest}" for rest in "ACDEF"] * 4, shuffle=False
+    )
+
+    def per_spectrum(labels, predictions):
+        return masked_spectral_distance(labels, predictions)
+
+    def per_batch(labels, predictions):
+        return masked_spectral_distance(labels, predictions).mean()
+
+    histories = [
+        train(
+            base_model(NEW_VOCAB),  # the same seed, so the same starting weights
+            dataset,
+            loss_fn=loss_fn,
+            epochs=2,
+            learning_rate=1e-3,
+        )
+        for loss_fn in (per_spectrum, per_batch)
+    ]
+
+    assert len(histories[0][split]) == 2
+    np.testing.assert_allclose(histories[1][split], histories[0][split], rtol=1e-6)
+
+
 # ------------------------------------------------- the loop against the oracle
 
 

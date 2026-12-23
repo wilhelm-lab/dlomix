@@ -647,7 +647,9 @@ class FineTunePipeline:
             A compiled Keras loss function or callable.  Defaults to
             :func:`masked_spectral_distance`.  On PyTorch it is called as
             ``loss_fn(labels, predictions)``, Keras' argument order, and may return
-            one value per spectrum.
+            one value per spectrum, one value for the whole batch or one per ion:
+            the epoch's reported loss is the batch-weighted mean either way, the
+            number ``model.fit`` reports on TensorFlow.
         metrics:
             List of Keras metrics to track during training.  On PyTorch, callables
             scored on the validation data per epoch, stored in the history under
